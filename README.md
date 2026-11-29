@@ -3,7 +3,8 @@
 Source for the mainline Linux port running on the OPPO R11s / R11st (R11st,
 Snapdragon 660).
 
-- Version: **7.2.3**, local string `7.2.3-sdm660-Nan5heng`
+- Version: **7.2.3**, local string `7.2.3-sdm660-NanoTurtle`
+- Built as `(nt@911plus)` with clang 23.1.5 / LLD 23.1.5
 - Device trees: `dts/sdm660-oppo-r11s*.dts*`
 - Config: `configs/r11s_defconfig` (derived from the running `.config`)
 
