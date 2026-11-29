@@ -1,6 +1,6 @@
 # R11S mainline kernel
 
-Source for the mainline Linux port running on the OPPO R11s / R11st (PBEM00,
+Source for the mainline Linux port running on the OPPO R11s / R11st (R11st,
 Snapdragon 660).
 
 - Version: **7.2.3**, local string `7.2.3-sdm660-Nan5heng`
