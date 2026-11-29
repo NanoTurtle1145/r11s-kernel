@@ -1,0 +1,1258 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * OPPO R11s (OPPO_17011, Qualcomm SDM660 / arm64) - mainline device tree
+ *
+ * HYBRID 7.2.3 variant (2026-10-04)
+ * ---------------------------------
+ * The previous 7.2.3 port used a "minimal mainline board DTS" that included
+ * only "sdm660.dtsi" (bare SoC, ~391 nodes).  That tree lacks the whole
+ * board-level infrastructure -- RPM regulator dependency tree (vdd_*-supply),
+ * vph_pwr / lcdb / disp_vddts fixed regulators, /chosen address-cells,
+ * display, touch, audio, battery and NFC -- so the 7.2.3 kernel died in early
+ * init and the boot ROM fell through to download mode (05c6:900e).
+ *
+ * This file instead builds on top of sdm660-xiaomi-jason.dts, exactly like
+ * the proven 7.0.14 tree did: the R11s shares the SDM660 platform and PM660 /
+ * PM660L PMIC setup with the Xiaomi Mi Note 3 (jason), so jason supplies the
+ * complete board infrastructure and this file only overrides the
+ * board-specific bits.
+ *
+ * Adaptations made for the 7.2.3 mainline tree (vs. the 7.0.14 original):
+ *   1. sound: "qcom,sdm660-internal-sndcard" -> "qcom,oppo-r11s-sndcard"
+ *      (7.2.3 sound/soc/qcom/sdm660-oppo-r11s.c matches the latter).
+ *   2. panel: "samsung,s6e3fa3" -> "samsung,sofeg01-s"
+ *      (7.2.3 ships panel-samsung-sofeg01-s.c / panel-samsung-ams596w401.c;
+ *      no s6e3fa3 driver exists here).
+ *   3. Kept the 7.2.3-only pieces from the previous port:
+ *      - boot-window watchdog @17817000 (without it the bootloader WDT is
+ *        never petted and bites ~60 s later => 900e),
+ *      - tz_mem grown to the live 17011 reserve,
+ *      - RFSA NV-backup region via qcom,sharedmem-uio,
+ *      - WCN3990 Wi-Fi supplies.
+ *   4. ramoops moved to 0xa0000000 to match the 7.2.3 convention.
+ *   5. OLEDB: the 7.0.14 "qcom,qpnp-oledb-regulator" block (hosted on
+ *      pm660l_sid3) does not exist in 7.2.3 -- neither the PMIC sub-node nor
+ *      the driver -- so OLEDB is modelled as a regulator-fixed, the same way
+ *      jason.dts emulates LCDB.
+ */
+
+/dts-v1/;
+
+#include "sdm660-xiaomi-jason.dts"
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/clock/qcom,cpu-osm.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/media/video-interfaces.h>
+#include <dt-bindings/clock/qcom,mmcc-sdm660.h>
+
+/*
+ * INT0/INT3 MI2S AFE port IDs. These are defined in
+ * qcom,q6dsp-lpass-ports.h on the qcom-sdm660-7.0.y branch, but are not
+ * present on newer branches (7.1.y / 7.2.y). Provide fallbacks so the
+ * DTS builds everywhere.
+ */
+#ifndef INT0_MI2S_RX
+#define INT0_MI2S_RX 137
+#endif
+
+#ifndef INT3_MI2S_TX
+#define INT3_MI2S_TX 144
+#endif
+
+/*
+ * Stock OPPO R11s PIL layout:
+ *  mpss  @0x8ac00000 size 0x07e00000
+ *  adsp  @0x92a00000 size 0x02000000
+ *  mba   @0x94a00000 size 0x00200000
+ *  cdsp  @0x94c00000 size 0x00600000
+ *
+ * Jason/mainline defaults place MBA at 0x94c00000 and CDSP at 0x94e00000,
+ * which collides with the stock OPPO MBA region and can crash MSS after boot.
+ */
+/delete-node/ &adsp_region;
+/delete-node/ &mba_region;
+/delete-node/ &cdsp_region;
+
+/ {
+	/delete-property/ model;
+	/delete-property/ compatible;
+
+	model = "OPPO R11s";
+	compatible = "oppo,r11s", "qcom,sdm660";
+
+	/* Legacy IDs used by the stock Qualcomm bootloader for DTB selection. */
+	qcom,msm-id = <0x13d 0>;
+	qcom,board-id = <8 0 0x4273>;
+	qcom,pmic-id = <0x1001b 0x1011a 0 0
+			0x1001b 0x2001a 0 0
+			0x1001b 0x202001a 0 0>;
+
+	/delete-node/ gpio-keys;
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		adsp_region: adsp@92a00000 {
+			reg = <0x0 0x92a00000 0x0 0x2000000>;
+			no-map;
+		};
+
+		mba_region: mba@94a00000 {
+			reg = <0x0 0x94a00000 0x0 0x200000>;
+			no-map;
+		};
+
+		cdsp_region: cdsp@94c00000 {
+			reg = <0x0 0x94c00000 0x0 0x600000>;
+			no-map;
+		};
+
+		/* Complete stock's removed 0x85800000-0x8abfffff region. */
+		r11s_secure_gap: reserved@89500000 {
+			reg = <0x0 0x89500000 0x0 0x1700000>;
+			no-map;
+		};
+
+		rmtfs_oem_mem: memory@f6b00000 {
+			compatible = "qcom,rmtfs-mem";
+			reg = <0x0 0xf6b00000 0x0 0x100000>;
+			no-map;
+			qcom,client-id = <4>;
+			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
+		};
+
+		ramoops@a0000000 {
+			/* Enable panic/oops record capture (dmesg-ramoops-0) for
+			 * debugging; keep console + pmsg within the 4 MiB region.
+			 */
+			compatible = "ramoops";
+			reg = <0x0 0xa0000000 0x0 0x400000>;
+			console-size = <0x100000>;
+			record-size = <0x100000>;
+			ftrace-size = <0x0>;
+			pmsg-size = <0x200000>;
+		};
+	};
+
+	touch_vdd: regulator-touch-vdd {
+		compatible = "regulator-fixed";
+		regulator-name = "touchpanel_vdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&tlmm 15 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-0 = <&touch_vdd_en>;
+		pinctrl-names = "default";
+	};
+
+	memshare {
+		compatible = "oppo,r11s-memshare";
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&r11s_volume_keys_default>;
+		pinctrl-names = "default";
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&pm660l_gpios 8 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+
+		key-volume-down {
+			label = "Volume Down";
+			gpios = <&pm660l_gpios 5 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
+	/* 固定 i2c 编号（本内核 i2c_add_adapter() 会用 of_alias_get_id，
+	 * 所以 aliases 有效）：触摸(blsp_i2c1) 恒为 i2c-0。
+	 * 注意 CCI 的适配器是子节点 cci_i2c0/cci_i2c1，alias 必须指向它们
+	 * 而不是容器节点 &cci（那样不生效，只会拿到动态编号）。 */
+	aliases {
+		i2c0 = &blsp_i2c1;
+		i2c1 = &blsp_i2c2;
+		i2c2 = &blsp_i2c4;
+		i2c3 = &blsp_i2c6;
+		i2c4 = &cci_i2c0;
+		i2c5 = &cci_i2c1;
+	};
+};
+
+/*
+ * 相机 stage 1：CAMSS + CCI 启用（原节点已完整移植，status 待启用）。
+ * 3 个 CSI 端口对应 后主(CSIPHY0,4lane)/后副(CSIPHY1,4lane)/前(CSIPHY2,2lane)。
+ * 传感器节点（stage 2）通过 endpoint remote-endpoint 接入。
+ */
+&camss {
+	status = "okay";
+
+	/* camss_top_ahb_clk 由 CAMSS_TOP_GDSC 门控，缺了它 clk enable 会
+	 * 报 "status stuck at 'off'" (EBUSY)，整条管线起不来。 */
+	power-domains = <&mmcc CAMSS_VFE0_GDSC>,
+			<&mmcc CAMSS_VFE1_GDSC>,
+			<&mmcc CAMSS_TOP_GDSC>;
+	power-domain-names = "vfe0", "vfe1", "top";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			/* CSIPHY0 = 后主 IMX398，4-lane D-PHY。
+			 * 注意 3PH 驱动的 lane 使能位是 BIT(pos*2)，所以必须用 0-3
+			 * （0xd5 = clock + 4 条数据 lane）；用 1-4 会溢出 u8 变成只开 3 lane。 */
+			csiphy0_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&imx398_ep>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+		};
+
+		port@2 {
+			reg = <2>;
+		};
+	};
+};
+
+/* 相机 CCI（I2C）控制器——传感器挂载总线 */
+/*
+ * CCI 相机 I2C 引脚（vendor sdm660-pinctrl.dtsi 同款）：
+ * cci0 = gpio36/37，cci1 = gpio38/39，function = cci_i2c。
+ * 主线树未定义这两个 state，CCI 因此一直 EPROBE_DEFER。
+ */
+&tlmm {
+	cci0_default: cci0-default-state {
+		clk-pins {
+			pins = "gpio36";
+			function = "cci_i2c";
+		};
+		data-pins {
+			pins = "gpio37";
+			function = "cci_i2c";
+		};
+		config {
+			pins = "gpio36", "gpio37";
+			bias-pull-up;
+			drive-strength = <2>;
+		};
+	};
+
+	cci1_default: cci1-default-state {
+		clk-pins {
+			pins = "gpio38";
+			function = "cci_i2c";
+		};
+		data-pins {
+			pins = "gpio39";
+			function = "cci_i2c";
+		};
+		config {
+			pins = "gpio38", "gpio39";
+			bias-pull-up;
+			drive-strength = <2>;
+		};
+	};
+};
+
+&cci {
+	status = "okay";
+};
+
+&remoteproc_mss {
+	firmware-name = "mba.mbn", "modem.mdt";
+	status = "okay";
+};
+
+&adsp_pil {
+	firmware-name = "adsp.mdt";
+};
+
+&lpass_codec {
+	status = "okay";
+};
+
+&pm660l_codec {
+	vdd-cdc-io-supply = <&vreg_s4a_2p04>;
+	vdd-cdc-tx-rx-cx-supply = <&vreg_s4a_2p04>;
+	vdd-micbias-supply = <&vreg_s4a_2p04>;
+
+	qcom,micbias-lvl = <2700>;
+	qcom,mbhc-external-micbias;
+	qcom,mbhc-vthreshold-low = <60 131 253 425 426>;
+	qcom,mbhc-vthreshold-high = <130 131 253 425 426>;
+	status = "okay";
+};
+
+&q6afedai {
+	dai@16 {
+		reg = <PRIMARY_MI2S_RX>;
+		qcom,sd-lines = <0>;
+	};
+
+	dai@18 {
+		reg = <SECONDARY_MI2S_RX>;
+		/* r11s: 原厂 DTB 是 qcom,msm-mi2s-rx-lines = <1>，而 vendor/mainline
+		 * 的 AFE 常量都是 1 基的（AFE_PORT_I2S_SD0 = 0x1），所以 DC 值 1
+		 * 对应的是 **SD0**。mainline 的 qcom,sd-lines 是"线索引列表"
+		 * （0 → BIT(0) → AFE_PORT_I2S_SD0），因此这里必须写 <0>。
+		 * （2026-11-12 修正：此前误写成 <1> 把数据发到 SD1，功放接的是 SD0，
+		 *  于是功放只收到 BCLK/WS 没有 DATA —— 表现为"功放运行中但完全无声"。）
+		 */
+		qcom,sd-lines = <0>;
+	};
+
+	dai@19 {
+		reg = <SECONDARY_MI2S_TX>;
+		/* r11s: 采集用 SD0（gpio26，SoC 输入；功放 I2S 输出接在这里） */
+		qcom,sd-lines = <0>;
+	};
+
+	dai@81 {
+		reg = <INT0_MI2S_RX>;
+		qcom,sd-lines = <0 1>;
+	};
+
+	/* r11s: PM660 内部 codec 走 INT0 MI2S，主线里这个硬件端口挂在
+	 * LPI_MI2S_RX_0 这个 DAI 上（q6afe.c: [LPI_MI2S_RX_0] = AFE_PORT_ID_INT0_MI2S_RX） */
+	dai@137 {
+		reg = <LPI_MI2S_RX_0>;
+		qcom,sd-lines = <0>;
+	};
+
+	dai@88 {
+		reg = <INT3_MI2S_TX>;
+		qcom,sd-lines = <0 1>;
+	};
+};
+
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+};
+
+&sound {
+	/* 7.2.3: sound/soc/qcom/sdm660-oppo-r11s.c matches this compatible
+	 * ("qcom,sdm660-asoc-snd" is the other accepted spelling). */
+	compatible = "qcom,oppo-r11s-sndcard";
+	model = "OPPO R11s";
+
+	pinctrl-0 = <&cdc_pdm_default>,
+		    <&cdc_dmic_default>,
+		    <&r11s_pri_mi2s_active>,
+		    <&r11s_sec_mi2s_active>;
+	pinctrl-names = "default";
+
+	audio-routing = "RX_BIAS", "Digital MCLK",
+			"INT_LDO_H", "Digital MCLK",
+			"Digital RX_I2S_CLK", "Digital MCLK",
+			"Digital TX_I2S_CLK", "Digital MCLK",
+			"Digital ADC1", "ADC1",
+			"Digital ADC2", "ADC2",
+			"Digital ADC3", "ADC3",
+			"PDM_RX1", "Digital PDM_RX1",
+			"PDM_RX2", "Digital PDM_RX2",
+			"PDM_RX3", "Digital PDM_RX3",
+			"Digital LPASS_PDM_TX", "PDM_TX",
+			"Headphone Jack", "HPH_L",
+			"Headphone Jack", "HPH_R",
+			"Headphone Jack", "HPL",
+			"Headphone Jack", "HPR",
+			"Speaker", "OUT",
+			"AMIC1", "MIC BIAS External1",
+			"AMIC2", "MIC BIAS External2",
+			"Mic Jack", "MIC BIAS External2";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	pri-mi2s-dai-link {
+		link-name = "Primary MI2S Playback";
+
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&ak4376>;
+		};
+	};
+
+	sec-mi2s-dai-link {
+		link-name = "Secondary MI2S Playback";
+
+		cpu {
+			sound-dai = <&q6afedai SECONDARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&tfa98xx>;
+		};
+	};
+
+	int0-mi2s-dai-link {
+		link-name = "Internal MI2S Playback";
+
+		cpu {
+			sound-dai = <&q6afedai INT0_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&pm660l_codec 0>,
+				    <&lpass_codec 0>;
+		};
+	};
+
+	int3-mi2s-dai-link {
+		link-name = "Internal MI2S Capture";
+
+		cpu {
+			sound-dai = <&q6afedai INT3_MI2S_TX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&pm660l_codec 1>,
+				    <&lpass_codec 1>;
+		};
+	};
+};
+
+/* SDM660 uses the IPA 2.6-lite path for the modem/WCN startup handshake. */
+&soc {
+	ipa: ipa@14780000 {
+		compatible = "qcom,ipa-lite-v2.6";
+		reg = <0x14780000 0x47000>;
+		clocks = <&rpmcc RPM_SMD_IPA_CLK>;
+		interrupts = <GIC_SPI 333 IRQ_TYPE_EDGE_RISING>,
+				      <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "ipa", "dma";
+		interconnects = <&a2noc MASTER_IPA &bimc SLAVE_EBI>,
+					<&a2noc MASTER_IPA &snoc SLAVE_IMEM>,
+					<&gnoc MASTER_APSS_PROC &snoc SLAVE_IPA>;
+		interconnect-names = "ipa-mem", "ipa-imem", "cpu-cfg";
+		iommus = <&anoc2_smmu 0x19c0>,
+			 <&anoc2_smmu 0x19c2>;
+		modem-remoteproc = <&remoteproc_mss>;
+		status = "okay";
+	};
+};
+
+/* The stock board places the touch controller on QUP1/I2C1.
+ * blsp_i2c4 本身没有设备（相机传感器走 CCI），必须保持 disabled：
+ * 一旦 okay 它的 pinctrl 会抢走 GPIO_14，导致声卡 "cannot claim for sound"。 */
+&blsp_i2c4 {
+	status = "disabled";
+	/delete-node/ touchscreen@20;
+};
+
+&blsp_i2c2 {
+	status = "okay";
+
+	fuel-gauge@55 {
+		/*
+		 * 芯片实际是 BQ27441（用 i2c 读 Control(0x0001) 得到 DeviceType
+		 * 0x0421；bq27541 应该是 0x0541）。挂成 bq27541 会让驱动用错
+		 * 寄存器映射，表现为 voltage_now=1.7 V、temp=-208 ℃、
+		 * charge_full=65534 mAh 这类垃圾值。
+		 */
+		compatible = "ti,bq27441";
+		reg = <0x55>;
+	};
+};
+
+/* q6asm 的 MultiMedia DAI 必须以子节点形式声明，否则 q6asm-dai
+ * 注册 0 个 DAI（"MultiMedia1" 等 FE CPU 找不到，声卡无法实例化） */
+&blsp_i2c6 {
+	status = "okay";
+
+	nfc@28 {
+		compatible = "qcom,nq-nci";
+		reg = <0x28>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <28 IRQ_TYPE_LEVEL_HIGH>;
+		qcom,nq-irq = <&tlmm 28 0>;
+		qcom,nq-ven = <&tlmm 29 0>;
+		qcom,nq-firm = <&tlmm 30 0>;
+		qcom,nq-esepwr = <&tlmm 31 0>;
+	};
+
+	ak4376: audio-codec@10 {
+		compatible = "asahi-kasei,ak4376";
+		reg = <0x10>;
+		#sound-dai-cells = <0>;
+
+		avdd-supply = <&vreg_l8a_1p8>;
+		tvdd-supply = <&vreg_l8a_1p8>;
+		pdn-gpios = <&tlmm 76 GPIO_ACTIVE_HIGH>;
+	};
+
+	tfa98xx: audio-codec@36 {
+		compatible = "nxp,tfa9890";
+		reg = <0x36>;
+		#sound-dai-cells = <0>;
+
+		vddd-supply = <&vreg_l13a_1p8>;
+		reset-gpios = <&tlmm 80 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* Stock uses 4.35 V/2 A; keep conventional 5 V charging capped at 1.5 A. */
+&battery {
+	charge-full-design-microamp-hours = <3220000>;
+	voltage-min-design-microvolt = <3400000>;
+	voltage-max-design-microvolt = <4350000>;
+	constant-charge-current-max-microamp = <1500000>;
+};
+
+&pm660_charger {
+	monitored-battery = <&battery>;
+	status = "okay";
+};
+
+/*
+ * GPU (Adreno 512) 的 ZAP shader。
+ * 底座 sdm660-xiaomi-jason.dts 里写的是 firmware-name = "a512_zap.mbn"（单文件
+ * 签名镜像，Android 的 /vendor/firmware 格式），而 mainline 的固件包是
+ * .mdt + .b00/.b01/.b02 分段格式。驱动两种都支持，这里指到分段格式即可，
+ * 否则会报 "Unable to load a512_zap.mbn" → gpu hw init failed (-2)，
+ * /dev/dri 下只有空 card 而 GPU 完全不可用。
+ */
+&adreno_gpu_zap {
+	firmware-name = "qcom/a512_zap.mdt";
+};
+
+&pm660_fg {
+	status = "okay";
+};
+
+&pm660l_lpg {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	qcom,power-source = <1>;
+	status = "okay";
+
+	/delete-node/ led@1;
+	/delete-node/ led@2;
+	/delete-node/ led@3;
+
+	/* Stock calls PM660L LPG channel 1 its white breathing LED. */
+	led@1 {
+		reg = <1>;
+		color = <LED_COLOR_ID_WHITE>;
+		function = LED_FUNCTION_STATUS;
+		default-state = "off";
+	};
+};
+
+&pm660l_flash {
+	status = "okay";
+
+	/* Rear camera flash/torch is connected only to downstream channel 0. */
+	led-0 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		led-sources = <1>;
+		led-max-microamp = <100000>;
+		flash-max-microamp = <750000>;
+		flash-max-timeout-us = <1280000>;
+	};
+};
+
+&spmi_bus {
+	pmic@0 {
+		usb_otg_vbus: usb-vbus-regulator@1500 {
+			compatible = "qcom,pm660-vbus-reg";
+			reg = <0x1500>;
+			regulator-name = "usb_otg_vbus";
+			regulator-min-microamp = <500000>;
+			regulator-max-microamp = <500000>;
+		};
+	};
+};
+
+&blsp_i2c1 {
+	status = "okay";
+
+	touchscreen@20 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x20>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+		interrupts-extended = <&tlmm 67 IRQ_TYPE_LEVEL_LOW>;
+
+		pinctrl-0 = <&r11s_ts_int_active &r11s_ts_reset_active>;
+		pinctrl-1 = <&r11s_ts_int_suspend &r11s_ts_reset_suspend>;
+		pinctrl-names = "default", "sleep";
+
+		vdd-supply = <&touch_vdd>;
+		vio-supply = <&vreg_l14a_1p8>;
+		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
+
+		syna,reset-delay-ms = <80>;
+		syna,startup-delay-ms = <10>;
+
+		rmi4-f01@1 {
+			reg = <0x01>;
+			syna,nosleep-mode = <1>;
+		};
+
+		rmi4-f12@12 {
+			reg = <0x12>;
+			syna,sensor-type = <1>;
+		};
+	};
+};
+
+/*
+ * PM660L OLEDB AMOLED bias rail.
+ *
+ * The 7.0.14 downstream tree had a "qcom,qpnp-oledb-regulator" driver and a
+ * pm660l_sid3 PMIC sub-node (pmic@3) to host it.  The 7.2.3 mainline tree has
+ * neither: pm660l.dtsi only defines the SPMI-regulator block, and
+ * qcom-labibb-regulator.c only matches "qcom,pmi8998-lab-ibb".  So, exactly as
+ * jason.dts already does for LCDB ("here until we have a driver for QPNP LCDB
+ * regulator"), we model OLEDB as a fixed regulator.  panel-samsung-sofeg01-s.c
+ * does a strict regulator_bulk_get_const() over { vddio, vdd, oledb }, so the
+ * supply must resolve or panel probe fails and the display never comes up.
+ */
+/ {
+	oledb_fixed: oledb-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "oledb";
+		/*
+		 * Stock range is 5.0 - 8.1 V; the bootloader leaves it at the
+		 * 5.0 V lower bound for this panel.
+		 */
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&pm660l_gpios {
+	r11s_volume_keys_default: r11s-volume-keys-default-state {
+		pins = "gpio5", "gpio8";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		bias-pull-up;
+		input-enable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_NO>;
+	};
+};
+
+&rpm_requests {
+	regulators-0 {
+		vreg_l6b_3p0: l6 {
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-enable-ramp-delay = <250>;
+			regulator-system-load = <13200>;
+			regulator-allow-set-load;
+		};
+	};
+};
+
+&mdss {
+	status = "okay";
+};
+
+/*
+ * 7.2.3 adaptation: the R11s panel is driven by panel-samsung-sofeg01-s.c
+ * (compatible "samsung,sofeg01-s"), which is what this 7.2.3 tree actually
+ * builds.  jason's jdi,fhd-r63452 node is replaced here.
+ */
+&mdss_dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	vdd-supply = <&vreg_l1b_0p925>;
+	vdda-supply = <&vreg_l1a_1p225>;
+	status = "okay";
+
+	/delete-node/ panel@0;
+
+	panel@0 {
+		compatible = "samsung,sofeg01-s";
+		reg = <0>;
+		rotation = <180>;
+
+		/* Physical high = panel out of reset (matches stock 1/0/1 sequence). */
+		reset-gpios = <&tlmm 53 GPIO_ACTIVE_HIGH>;
+		vddio-supply = <&vreg_l11a_1p8>;
+		vdd-supply = <&vreg_l6b_3p0>;
+		oledb-supply = <&oledb_fixed>;
+
+		pinctrl-0 = <&mdss_dsi_active &mdss_te_active>;
+		pinctrl-1 = <&mdss_dsi_suspend &mdss_te_suspend>;
+		pinctrl-names = "default", "sleep";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	remote-endpoint = <&panel_in>;
+	data-lanes = <0 1 2 3>;
+	/*
+	 * The panel TE signal (gpio59, mdp_vsync) does not reach the DPU on this
+	 * device: every MDP vsync GPIO gives the tear-check's 2*vtotal timeout
+	 * (i.e. half the panel rate). Use the DPU watchdog timer as the vsync
+	 * source instead, which gives a proper 60Hz tick (same as downstream's
+	 * "te-using-wd" mode).
+	 */
+	qcom,te-source = "timer0";
+};
+
+&mdss_dsi0_phy {
+	vcca-supply = <&vreg_l1b_0p925>;
+	status = "okay";
+};
+
+&mmss_smmu {
+	status = "okay";
+};
+
+&tlmm {
+	/* Jason reserves GPIO0-3, but R11s uses them for BLSP1 QUP1/I2C1. */
+	/delete-property/ gpio-reserved-ranges;
+	gpio-reserved-ranges = <8 4>;
+
+	touch_vdd_en: touch-vdd-en-state {
+		pins = "gpio15";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	r11s_ts_int_active: r11s-ts-int-active-state {
+		pins = "gpio67";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	r11s_ts_int_suspend: r11s-ts-int-suspend-state {
+		pins = "gpio67";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	r11s_ts_reset_active: r11s-ts-reset-active-state {
+		pins = "gpio66";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	r11s_ts_reset_suspend: r11s-ts-reset-suspend-state {
+		pins = "gpio66";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	r11s_pri_mi2s_active: r11s-pri-mi2s-active-state {
+		clock-pins {
+			pins = "gpio12", "gpio61";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		ws-pins {
+			pins = "gpio13";
+			function = "pri_mi2s_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio14";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	r11s_sec_mi2s_active: r11s-sec-mi2s-active-state {
+		clock-pins {
+			pins = "gpio24", "gpio25";
+			function = "sec_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		/* SD0 是 SoC 的输入线（功放 I2S 反馈用），SD1 才是播放数据输出 */
+		data-pins {
+			pins = "gpio26", "gpio27";
+			function = "sec_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	mdss_dsi_active: mdss-dsi-active-state {
+		pins = "gpio53";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	mdss_dsi_suspend: mdss-dsi-suspend-state {
+		pins = "gpio53";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	mdss_te_active: mdss-te-active-state {
+		pins = "gpio59";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	mdss_te_suspend: mdss-te-suspend-state {
+		pins = "gpio59";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+};
+
+&usb3_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+	extcon = <&extcon_usb>;
+	vbus-supply = <&usb_otg_vbus>;
+};
+
+/* ========================================================================
+ * 7.2.3-only additions carried over from the previous minimal port
+ * ======================================================================== */
+
+/* E3 crash-isolation fix (2026-08-10, DTB-only): fork sdm630.dtsi tz_mem is
+ * 0x86200000 + 0x3300000 (51M, ends 0x89500000) but live 17011 / boot-debug
+ * reserve the same block to 0x8ab00000 (73M, size 0x4900000). The 22 MiB gap
+ * (0x89500000..0x8ab00000) falls inside the removed/no-map tz region, which
+ * the fork kernel trips on before initramfs. Grow tz_mem to the live reserve. */
+&tz_mem {
+	reg = <0x0 0x86200000 0x0 0x4900000>;
+};
+
+/* Boot-window WDT servicing (2026-08-12): the R11s bootloader arms the APSS
+ * boot-window watchdog at 0x17817000. No mainline sdm660 DTS has a watchdog
+ * node, so qcom-wdt.c can't bind -> the WDT is never petted -> ~60s bite ->
+ * download mode (05c6:900e), even for a healthy kernel. boot-debug's DTB
+ * carries qcom,wdt@17817000 and its dmesg shows "MSM Watchdog Initialized".
+ * Use qcom,kpss-wdt (match_data_kpss, WDT_EN @ 0x8) -- PROVEN on this device:
+ * the U-Boot debug build with this exact node held >80s with no 900e.
+ * (qcom,kpss-timer was WRONG: it maps to match_data_apcs_tmr WDT_EN @0x40 and
+ * is also claimed by the timer-qcom clocksource.) */
+&soc {
+	/*
+	 * soc@0 是 #address-cells = <1> / #size-cells = <1>，所以 reg 必须写成
+	 * 两个 cell。<0x0 0x17817000 0x0 0x1000> 会被拆成 (start=0,size=0x17817000)
+	 * 和 (start=0,size=0x1000)，qcom_wdt 请求 0..0x17816fff 直接 -EBUSY，
+	 * 驱动绑不上 → bootloader 武装的 boot-window 看门狗没人喂 → 约 15 分钟后咬机
+	 * （表现：整机静默、WiFi 消失、按键无响应，内核日志里什么都没有）。
+	 */
+	watchdog@17817000 {
+		compatible = "qcom,kpss-wdt";
+		reg = <0x17817000 0x1000>;
+		interrupts = <0 3 1>;
+		clocks = <&sleep_clk>;
+	};
+};
+
+/* ========================================================================
+ * WCN3990 Wi-Fi
+ * ------------------------------------------------------------------------
+ * Wi-Fi on SDM660 OPPO devices is not a self-contained chip: it lives in the
+ * modem subsystem's WLAN user protection domain, so this is the tail of a
+ * multi-subsystem bring-up chain:
+ *
+ *   MSS/MPSS -> GLINK/QRTR -> AP service discovery -> RFSA + RMTFS/EFS
+ *     -> service-registry/PDR -> msm/modem/wlan_pd
+ *     -> TQFTP loads wlanmdsp.mbn -> WLFW QMI -> ath10k_snoc -> wlan0
+ *
+ * Two host-side pieces are required and are provided elsewhere:
+ *   - RFSA server (CONFIG_QCOM_R11S_MEMSHARE), and
+ *   - the QRTR nameserver re-announce quirk for OPPO's older MPSS.
+ * Without them the modem faults out ~0.28 s after `remoteproc is now up`.
+ * ======================================================================== */
+
+/*
+ * RFSA shared-memory regions.
+ *
+ * Stock OPPO R11s (arch/arm64/boot/dts/17011/sdm660.dtsi) publishes two
+ * qcom,sharedmem-uio regions that the modem's RFSA QMI client asks for by
+ * client id via GET_BUFF_ADDR:
+ *
+ *   qcom,rmtfs_sharedmem@85e00000  reg-names "rmtfs"    client-id 1 (2 MiB)
+ *   qcom,oembackup_sharedmem@0     reg-names "oembackup" client-id 4 (1 MiB)
+ *
+ * Both must be present.  The RFSA server (r11s-sharedmem / msm_sharedmem)
+ * answers GET_BUFF_ADDR from its client list, and that list is populated only
+ * from these device tree nodes.  Client 1 is *published* here but not
+ * re-assigned to MSS by this driver -- the generic qcom,rmtfs-mem carveout
+ * (reserved-memory/memory@85e00000) owns the SCM assignment for it, and the
+ * driver's ownership table skips it to avoid two drivers fighting over the
+ * same range.  Dropping the node makes every modem boot fail with
+ * "r11s-sharedmem: unknown RFSA client id 1" and an immediate MSS fatal.
+ *
+ * The root bus uses #address-cells = <2> / #size-cells = <2>, so reg is four
+ * cells.  A reg base of 0 on the oembackup node means "allocate at probe
+ * time"; the driver then reports whatever dma_alloc_coherent() returned.
+ */
+/ {
+	rmtfs_sharedmem: rmtfs_sharedmem@85e00000 {
+		compatible = "qcom,sharedmem-uio";
+		reg = <0x0 0x85e00000 0x0 0x200000>;
+		reg-names = "rmtfs";
+		qcom,client-id = <1>;
+		status = "okay";
+	};
+
+	oembackup_sharedmem: sharedmem@0 {
+		compatible = "qcom,sharedmem-uio";
+		reg = <0x0 0x0 0x0 0x100000>;
+		reg-names = "oembackup";
+		qcom,client-id = <4>;
+		status = "okay";
+	};
+};
+
+&remoteproc_mss {
+	firmware-name = "mba.mbn", "modem.mdt";
+	status = "okay";
+};
+
+/* WCN3990 Wi-Fi radio.  Supplies verified against stock icnss@18800000. */
+&wifi {
+	vdd-0.8-cx-mx-supply = <&vreg_l5a_0p848>;
+	vdd-1.8-xo-supply = <&vreg_l9a_1p8>;
+	vdd-1.3-rfa-supply = <&vreg_l6a_1p3>;
+	vdd-3.3-ch0-supply = <&vreg_l19a_3p3>;
+
+	/* R11s 2.4GHz-only build: disable every channel outside 2400-2500MHz.
+	 * ath10k's mac.c calls wiphy_read_of_freq_limits() right after the
+	 * 5GHz band is registered, so all 5GHz channels get
+	 * IEEE80211_CHAN_DISABLED and are then skipped by mac80211's scanner.
+	 */
+	ieee80211-freq-limit = <2400000 2500000>;
+
+	/* R11s: NO local-mac-address here on purpose (v7).
+	 *
+	 * A MAC baked into the DTB is identical on every unit flashed with the
+	 * same boot.img -- a cloned address that collides on one subnet and
+	 * looks like a single station to the AP.
+	 *
+	 * ath10k fixes the address at probe time (SET_IEEE80211_PERM_ADDR) and
+	 * rewriting it later via "ip link set wlan0 address" shuts the HTT/CE
+	 * transport down ("failed to start hw scan: -108"), so the value has to
+	 * come from the kernel.
+	 *
+	 * The r11s ath10k patch (drivers/net/wireless/ath/ath10k/core.c,
+	 * r11s_set_wifi_mac) therefore derives the address at probe time:
+	 *   OUI = dc:55:83 (vendor prefix, unchanged)
+	 *   NIC = hash(androidboot.serialno)  -> unique per unit, stable
+	 * Leaving this property out is what enables that path.
+	 */
+
+	status = "okay";
+};
+
+&soc {
+
+/*
+ * OSM (Operating State Manager) CPU 时钟控制器——cpufreq 的核心。
+ * 移植自厂商 drivers/clk/qcom/clk-cpu-osm.c + sdm660.dtsi 节点（TZ 模式：
+ * 时序器由 TrustZone 编程，Linux 只写 LUT + enable + perf_state）。
+ * 集群映射（vendor logical_cpu_to_clk 实证）：
+ *   PWRCL  = cpu4-7（Silver，max 1.84GHz）
+ *   PERFCL = cpu0-3（Gold， max 2.2GHz，speedbin1）
+ * speedbin 由 0x00784130 bits29-31 运行时读取（本机实测 =1，只带 bin1 表）。
+ * corner 电压表 = CPRh ceiling（保守，宁高勿低；稳定后再收紧）。
+ */
+clock_cpu: qcom,cpu-clock-osm@179c0000 {
+	compatible = "qcom,clk-cpu-osm";
+	reg = <0x179c0000 0x4000>, <0x17916000 0x1000>,
+	      <0x17816000 0x1000>, <0x179d1000 0x1000>,
+	      <0x00784130 0x8>, <0x00784130 0x8>;
+	reg-names = "osm", "pwrcl_pll", "perfcl_pll",
+		    "apcs_common", "pwrcl_efuse", "perfcl_efuse";
+
+	qcom,pwrcl-speedbin1-v0 =
+		<   300000000 0x0004000f 0x01200020 0x1 1 >,
+		<   633600000 0x05040021 0x03200020 0x1 2 >,
+		<   902400000 0x0404002f 0x04260026 0x1 3 >,
+		<  1113600000 0x0404003a 0x052e002e 0x2 4 >,
+		<  1401600000 0x04040049 0x073a003a 0x2 5 >,
+		<  1536000000 0x04040050 0x08400040 0x2 6 >,
+		<  1747200000 0x0404005b 0x09480048 0x2 7 >,
+		<  1843200000 0x04040060 0x094c004c 0x3 8 >;
+
+	qcom,perfcl-speedbin1-v0 =
+		<   300000000 0x0004000f 0x01200020 0x1 1 >,
+		<  1113600000 0x0404003a 0x052e002e 0x1 2 >,
+		<  1401600000 0x04040049 0x073a003a 0x2 3 >,
+		<  1747200000 0x0404005b 0x09480048 0x2 4 >,
+		<  1958400000 0x04040066 0x0a510051 0x2 5 >,
+		<  2150400000 0x04040070 0x0b590059 0x2 6 >,
+		<  2208000000 0x04040073 0x0b5c005c 0x3 7 >;
+
+	qcom,pwrcl-corner-voltage =
+		<724000 724000 788000 788000 1068000 1068000 1068000 1068000>;
+	qcom,perfcl-corner-voltage =
+		<724000 724000 724000 788000 868000 868000 988000>;
+
+	/* 首刷保守 boot 频率 */
+	qcom,pwrcl-boot-freq = <1401600000>;
+	qcom,perfcl-boot-freq = <1113600000>;
+
+	qcom,up-timer = <1000 1000>;
+	qcom,down-timer = <1000 1000>;
+	qcom,set-ret-inactive;
+	/* r11s: 不启用 LLM 投票（原厂由 lmh-dcvs 驱动喂 LLM，那套没移植） */
+	qcom,llm-freq-up-timer = <327675 327675>;
+	qcom,llm-freq-down-timer = <327675 327675>;
+	qcom,llm-volt-up-timer = <327675 327675>;
+	qcom,llm-volt-down-timer = <327675 327675>;
+	qcom,cc-reads = <10>;
+	qcom,cc-delay = <5>;
+	qcom,cc-factor = <100>;
+	qcom,osm-clk-rate = <200000000>;
+	qcom,xo-clk-rate = <19200000>;
+	qcom,l-val-base = <0x17916004 0x17816004>;
+	qcom,apcs-itm-present = <0x179d143c 0x179d143c>;
+	qcom,apcs-pll-user-ctl = <0x1791600c 0x1781600c>;
+	qcom,apcs-cfg-rcgr = <0x17911054 0x17811054>;
+	qcom,apcs-cmd-rcgr = <0x17911050 0x17811050>;
+	qcom,apm-mode-ctl = <0x179d0004 0x179d0010>;
+	qcom,apm-ctrl-status = <0x179d000c 0x179d0018>;
+	qcom,apm-threshold-voltage = <872000>;
+
+	/* r11s: OSM 只解析 no-TZ 参数、开机不点火（点火会把两簇压在 GPLL0 600MHz）。
+	 * 这三个属性的取值与能正常工作那版 DTB 完全一致。 */
+	qcom,osm-no-tz;
+	qcom,pwrcl-apcs-mem-acc-cfg = <0x179d1360 0x179d1364 0x179d1364>;
+	qcom,perfcl-apcs-mem-acc-cfg = <0x179d1368 0x179d136c 0x179d1370>;
+	qcom,pwrcl-apcs-mem-acc-val =
+		<0x00000000 0x80000000 0x80000000>,
+		<0x00000000 0x00000000 0x00000000>,
+		<0x00000000 0x00000001 0x00000001>;
+	qcom,perfcl-apcs-mem-acc-val =
+		<0x00000000 0x00000000 0x80000000>,
+		<0x00000000 0x00000000 0x00000000>,
+		<0x00000000 0x00000000 0x00000001>;
+	r11s,osm-readonly;
+	qcom,boost-fsm-en;
+	qcom,safe-fsm-en;
+	qcom,ps-fsm-en;
+	qcom,droop-fsm-en;
+	qcom,wfx-fsm-en;
+	qcom,pc-fsm-en;
+
+	clock-names = "aux_clk", "xo_a";
+	clocks = <&gcc HMSS_GPLL0_CLK_SRC>,
+		 <&rpmcc RPM_SMD_XO_A_CLK_SRC>;
+
+	#clock-cells = <1>;
+};
+
+/* CPU OPP 表（speedbin1；电压仅供 OPP 库展示，实际电压由 OSM 经
+ * LUT volt_lut 经 SAW 写 PMIC，cpu 节点无 cpu-supply）。
+ * 首刷保守上限：Gold 1401.6 / Silver 1536（分阶段实证过的档位）。 */
+perfcl_opp_table: opp-table-cluster-gold {
+	compatible = "operating-points-v2";
+	opp-shared;
+
+	opp-300000000 {
+		opp-hz = /bits/ 64 <300000000>;
+		opp-microvolt = <724000>;
+	};
+	opp-1113600000 {
+		opp-hz = /bits/ 64 <1113600000>;
+		opp-microvolt = <724000>;
+	};
+	opp-1401600000 {
+		opp-hz = /bits/ 64 <1401600000>;
+		opp-microvolt = <724000>;
+	};
+};
+
+pwrcl_opp_table: opp-table-cluster-silver {
+	compatible = "operating-points-v2";
+	opp-shared;
+
+	opp-300000000 {
+		opp-hz = /bits/ 64 <300000000>;
+		opp-microvolt = <724000>;
+	};
+	opp-633600000 {
+		opp-hz = /bits/ 64 <633600000>;
+		opp-microvolt = <724000>;
+	};
+	opp-902400000 {
+		opp-hz = /bits/ 64 <902400000>;
+		opp-microvolt = <788000>;
+	};
+	opp-1113600000 {
+		opp-hz = /bits/ 64 <1113600000>;
+		opp-microvolt = <788000>;
+	};
+	opp-1401600000 {
+		opp-hz = /bits/ 64 <1401600000>;
+		opp-microvolt = <1068000>;
+	};
+	opp-1536000000 {
+		opp-hz = /bits/ 64 <1536000000>;
+		opp-microvolt = <1068000>;
+	};
+};
+
+/* cpu0-3 = Gold(PERFCL)，cpu4-7 = Silver(PWRCL)——vendor
+ * logical_cpu_to_clk 的 cpu_reg_mask 0x3/0x103 判定 */
+};
+
+&cpu0 { clocks = <&clock_cpu PERFCL_CLK>; operating-points-v2 = <&perfcl_opp_table>; };
+&cpu1 { clocks = <&clock_cpu PERFCL_CLK>; operating-points-v2 = <&perfcl_opp_table>; };
+&cpu2 { clocks = <&clock_cpu PERFCL_CLK>; operating-points-v2 = <&perfcl_opp_table>; };
+&cpu3 { clocks = <&clock_cpu PERFCL_CLK>; operating-points-v2 = <&perfcl_opp_table>; };
+&cpu4 { clocks = <&clock_cpu PWRCL_CLK>; operating-points-v2 = <&pwrcl_opp_table>; };
+&cpu5 { clocks = <&clock_cpu PWRCL_CLK>; operating-points-v2 = <&pwrcl_opp_table>; };
+&cpu6 { clocks = <&clock_cpu PWRCL_CLK>; operating-points-v2 = <&pwrcl_opp_table>; };
+&cpu7 { clocks = <&clock_cpu PWRCL_CLK>; operating-points-v2 = <&pwrcl_opp_table>; };
+
+/*
+ * ---------------------------------------------------------------------------
+ * 相机 stage 2：后主传感器 IMX398（Sony 16MP）最小探测节点
+ *
+ * 取值全部来自 vendor 17011/sdm660-camera-sensor-mtp.dtsi 的 qcom,camera@0：
+ *   MCLK  = gpio32 @ 24MHz (cam_mclk)      RESET = gpio48
+ *   VANA 使能 = gpio50                     VDIG 使能 = pm660l gpio4
+ *   I2C   = CCI bus0，地址 0x1a(8bit) = 0x0d(7bit)，见 vendor msm_sensor.c
+ * 电源轨（l11/bob/s5）由 RPM 常开，主线没有 phandle，故不在此引用。
+ * ---------------------------------------------------------------------------
+ */
+&tlmm {
+	cam_mclk0_active: cam-mclk0-active {
+		pins = "gpio32";
+		function = "cam_mclk";
+		bias-disable;
+		drive-strength = <2>;
+	};
+
+	cam_mclk0_suspend: cam-mclk0-suspend {
+		pins = "gpio32";
+		function = "cam_mclk";
+		bias-disable;
+		drive-strength = <2>;
+	};
+
+	cam_rear_active: cam-rear-active {
+		pins = "gpio48", "gpio50";
+		function = "gpio";
+		bias-disable;
+		drive-strength = <2>;
+	};
+
+	cam_rear_suspend: cam-rear-suspend {
+		pins = "gpio48", "gpio50";
+		function = "gpio";
+		bias-disable;
+		drive-strength = <2>;
+	};
+};
+
+&cci_i2c0 {
+	imx398: camera-sensor@2d {
+		compatible = "sony,imx398";
+		reg = <0x2d>;	/* 实测：0x2d 有寄存器响应（0x3000 可写回读），0x0d/0x10/0x20 均无应答 */
+		status = "okay";
+
+		pinctrl-names = "default", "suspend";
+		pinctrl-0 = <&cam_mclk0_active &cam_rear_active>;
+		pinctrl-1 = <&cam_mclk0_suspend &cam_rear_suspend>;
+
+		clocks = <&mmcc MCLK0_CLK_SRC>;
+		clock-names = "cam_src_clk";
+
+		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
+		vana-gpios = <&tlmm 50 GPIO_ACTIVE_HIGH>;
+		vdig-gpios = <&pm660l_gpios 4 GPIO_ACTIVE_HIGH>;
+
+		/* vendor: cam_vio = pm660_l11 (1.78-1.95V)
+		 *         cam_vana = pm660l_bob (3.3-3.6V)
+		 *         cam_vdig = pm660_s5  (1.35V)   <-- 之前停在 1.224V！ */
+		vio-supply = <&vreg_l11a_1p8>;
+		vana-supply = <&vreg_bob>;
+		vdig-supply = <&vreg_s5a_1p35>;
+
+		port {
+			imx398_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+};
