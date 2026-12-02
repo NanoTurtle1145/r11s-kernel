@@ -1103,7 +1103,6 @@ clock_cpu: qcom,cpu-clock-osm@179c0000 {
 		<0x00000000 0x00000000 0x80000000>,
 		<0x00000000 0x00000000 0x00000000>,
 		<0x00000000 0x00000000 0x00000001>;
-	r11s,osm-readonly;
 	qcom,boost-fsm-en;
 	qcom,safe-fsm-en;
 	qcom,ps-fsm-en;
@@ -1127,15 +1126,24 @@ perfcl_opp_table: opp-table-cluster-gold {
 
 	opp-300000000 {
 		opp-hz = /bits/ 64 <300000000>;
-		opp-microvolt = <724000>;
 	};
 	opp-1113600000 {
 		opp-hz = /bits/ 64 <1113600000>;
-		opp-microvolt = <724000>;
 	};
 	opp-1401600000 {
 		opp-hz = /bits/ 64 <1401600000>;
-		opp-microvolt = <724000>;
+	};
+	opp-1747200000 {
+		opp-hz = /bits/ 64 <1747200000>;
+	};
+	opp-1958400000 {
+		opp-hz = /bits/ 64 <1958400000>;
+	};
+	opp-2150400000 {
+		opp-hz = /bits/ 64 <2150400000>;
+	};
+	opp-2208000000 {
+		opp-hz = /bits/ 64 <2208000000>;
 	};
 };
 
@@ -1145,27 +1153,27 @@ pwrcl_opp_table: opp-table-cluster-silver {
 
 	opp-300000000 {
 		opp-hz = /bits/ 64 <300000000>;
-		opp-microvolt = <724000>;
 	};
 	opp-633600000 {
 		opp-hz = /bits/ 64 <633600000>;
-		opp-microvolt = <724000>;
 	};
 	opp-902400000 {
 		opp-hz = /bits/ 64 <902400000>;
-		opp-microvolt = <788000>;
 	};
 	opp-1113600000 {
 		opp-hz = /bits/ 64 <1113600000>;
-		opp-microvolt = <788000>;
 	};
 	opp-1401600000 {
 		opp-hz = /bits/ 64 <1401600000>;
-		opp-microvolt = <1068000>;
 	};
 	opp-1536000000 {
 		opp-hz = /bits/ 64 <1536000000>;
-		opp-microvolt = <1068000>;
+	};
+	opp-1747200000 {
+		opp-hz = /bits/ 64 <1747200000>;
+	};
+	opp-1843200000 {
+		opp-hz = /bits/ 64 <1843200000>;
 	};
 };
 
