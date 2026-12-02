@@ -66,3 +66,28 @@ using perfcl speed bin 1 pvs_ver 0
 - 满速运行温度约 35–47°C，长时间高负载会升频到 2.2/1.84 GHz
 - 仍需关注 dmesg 中 `[dpu] cmdenc kickoff wait ~30ms`（显示路径掉帧，与 CPU 无关）
 - 回滚：刷回旧的 boot 镜像（不做 OSM 点火、静态固定频率）
+
+## 超频尝试（2026-12-02，已回滚）
+
+参考 Snapdragon_Tools_4.0（Android TWRP 工具）里的 SDM660 OSM 超频元组，
+往 mainline DTS 的 speedbin1 表追加了 OC 档位：
+
+```
+perfcl(Gold):  原厂 2.208 → 追加 2.304 / 2.3616 / 2.4576 / 2.496 / 2.5536 / 2.5728 / 2.592 GHz
+pwrcl(Silver): 原厂 1.8432 → 追加 1.9584 / 2.1504 / 2.208 GHz
+电压 corner 沿用工具元组（最大 corner 7）
+```
+
+结果（performance governor，sysbench CPU）：
+
+| 项目 | 原厂档 | OC 档 |
+|---|---|---|
+| Gold 单线程 | 220.85 | 211.98 |
+| Silver 单线程 | 119.33 | 117.08 |
+| 8 线程 | 1366.44 | 931.64 |
+
+**结论：mainline 下超频无效反而更慢。** OC 频率在 corner 7 电压下欠压，CPU 出现
+时钟拉伸（clock stretching）；多核负载下更明显。厂商工具可行是因为厂商内核带
+CPR 动态电压调节，而 mainline 只有固定 OSM speedbin LUT，无法为 OC 频率补电压。
+
+已回滚到原厂满速 2.208 / 1.8432 GHz（boot-live.img）。
