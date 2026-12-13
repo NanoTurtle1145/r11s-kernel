@@ -98,8 +98,52 @@ NACK，表现为 `Error writing reg 0x0301: -6`。只有 16 位数值寄存器
 5. 硬件版本：`VFE:0 HW Version = 8.0.3`、`CSID:0 HW Version = 5.0.0`
    （camss 给 sdm660 选的是 `csid_ops_4_7` / `vfe_ops_4_8`，版本号与 ops 是否匹配待核实）。
 
+### 2026-12-13 深夜：VFE/CSID 寄存器级证据
+
+给 camss 打了调试打印（现已降为 dev_dbg，可用 dynamic debug 打开）后确认：
+
+1. **VFE 的 reg update 命令确实下发了**：
+   `vfe0 reg_update line0 wrote 0x00000002 readback 0x00000002` —— 写完能读回，
+   说明 VFE 寄存器可访问、命令已写入，但**硬件不产生 reg_update 中断**。
+2. **中断掩码是对的**：`MASK0=0x80000120`（BIT31 reset ack + BIT8 WM0 ping-pong
+   + BIT5 RDI0 reg-update）、`MASK1=0x20000380`（BIT29 RDI0 SOF + BIT9 WM0 overflow
+   + BIT7/8 violation/halt）。掩码和 ISR 判断的位一致，不是掩码问题。
+3. **CSID 全程只有一次中断** `status=0x00000800`（BIT11 = reset ack），
+   推流期间没有任何数据/错误中断。
+4. 结论：**VFE 的 reg_update/SOF 中断依赖 CSI 输入有帧**，没有数据 → 没有 SOF，
+   也就没有 reg_update 完成 → 两个 timeout 同时出现。所以根因仍然是
+   "CSID 收不到 PHY 的包"，而不是 VFE 自身坏了。
+
+### vendor 与 mainline 的 CSIPHY 差异（重要线索）
+
+vendor DTB 里 csiphy 节点是：
+
+```
+compatible = "qcom,csiphy-v3.5";
+reg = <0xc824000 0x1000 0xca00120 0x04>;   /* csiphy + csiphy_clk_mux */
+clocks = ... 15 个，含 csiphy_timer_src_clk ...
+qcom,clock-rates = <... 0x16e36000(384MHz) ... 0x100db355(269.33MHz) ...>;
+```
+
+- mainline 给 sdm660 用的是 `csiphy_ops_3ph_1_0`（**3ph v1.0**），而硬件是 **v3.5**，
+  寄存器语义可能不完全一致。
+- vendor 的 `csiphy_timer_src_clk` 固定 **269.333 MHz**，rate 表 `0x100db355`；
+  mainline 的 `csiphy_res_660.clock_rate` 里有 {100M, 200M, 269.333M}，
+  按 link_freq/4 选到了 **200 MHz**，导致 settle 算成 11（vendor 口径应为 17）。
+  已把三份 csiphy res 的 rate 表改成只保留 `269333333`，settle 变为 17，
+  但**仍然没有数据**，说明不是 settle 单因素。
+- vendor csiphy 还开了 15 个时钟，mainline 只列了 6 个
+  （top_ahb / ispif_ahb / ahb / csiphy0_timer / csi0_phy / csiphy_ahb2crif），
+  值得核对是否少开了 PHY 内部时钟（例如 csiphy_clk_src / bimc_smmu 相关）。
+
 ### 下一步排查方向（CSI-2 数据通路）
 
+0. **核对 csiphy v3.5 寄存器序列**：vendor 用 v3.5，mainline 用 3ph v1.0 的
+   `csiphy_gen1_config_lanes()`（LNn_CFG1/2/3/5/6/7/8/9、CSI_LANE_CTRL15）。
+   建议逐条对照 vendor 内核里 csiphy 的初始化序列（可在
+   `color597/android_kernel_oppo_sdm660-9` 的 `drivers/media/platform/msm/camera_v2/csiphy/`
+   找 `csiphy_3ph_hw_1_0.c` / `csiphy_3ph_hw_3_5.c` 之类文件）。
+   这是目前最可疑的一环。
 1. **补 ISPIF 节点**：在 `sdm660.dtsi`（或板级 dts）里加 `ispif@ca31000`
    （compatible "qcom,ispif-v3.0"，clocks/reg/irq 参照 `ispif_res_660`），
    让 camss 注册 msm_ispif，并把 csid→ispif→vfe 的链路接起来。
