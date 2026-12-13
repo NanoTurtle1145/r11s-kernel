@@ -1231,18 +1231,20 @@ pwrcl_opp_table: opp-table-cluster-silver {
 	};
 };
 
-&cci_i2c0 {
-	imx398: camera-sensor@2d {
+&cci_i2c1 {
+	imx398: camera-sensor@54 {
 		compatible = "sony,imx398";
-		reg = <0x2d>;	/* 实测：0x2d 有寄存器响应（0x3000 可写回读），0x0d/0x10/0x20 均无应答 */
+		reg = <0x54>;	/* 实测：挂在 CCI1 (i2c-5)，地址 0x54；chip id 0x0398，0x3000 可写回读 */
 		status = "okay";
 
 		pinctrl-names = "default", "suspend";
 		pinctrl-0 = <&cam_mclk0_active &cam_rear_active>;
 		pinctrl-1 = <&cam_mclk0_suspend &cam_rear_suspend>;
 
-		clocks = <&mmcc MCLK0_CLK_SRC>;
+		clocks = <&mmcc CAMSS_MCLK0_CLK>;
 		clock-names = "cam_src_clk";
+		assigned-clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clock-rates = <24000000>;
 
 		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
 		vana-gpios = <&tlmm 50 GPIO_ACTIVE_HIGH>;
