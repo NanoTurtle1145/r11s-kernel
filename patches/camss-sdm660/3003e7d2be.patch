@@ -1,0 +1,92 @@
+From 3003e7d2be9d90ba59acc354c4e4d76875a7a6d3 Mon Sep 17 00:00:00 2001
+From: Kulesha Evgeniy <voovdop@gmail.com>
+Date: Wed, 18 Nov 2026 22:31:11 +0200
+Subject: [PATCH] media: camss: Keep VFE genpd link across ISPIF reset
+
+vfe_pm_domain_on() stores the device link in vfe->genpd_link, but
+vfe_pm_domain_off() clears that pointer on every call. A
+DL_FLAG_STATELESS link is reference counted by the driver core and
+device_link_add() returns the same pointer for repeated additions, so
+the pointer must remain valid until the last reference is dropped.
+
+ispif_reset() takes an extra reference on both VFE power domains for
+the duration of the reset. When the ISPIF is present this results in:
+
+  vfe_get(VFE0)         link A, refcount 1
+  ispif_reset()         link A, refcount 2
+  ispif_reset() done    refcount 1, vfe->genpd_link = NULL
+  vfe_put(VFE0)         device_link_del(NULL)
+
+and the last vfe_put() crashes.
+
+Track the number of references in vfe_device and only drop the link
+when the last one goes away.
+
+Signed-off-by: Kulesha Evgeniy <voovdop@gmail.com>
+---
+ drivers/media/platform/qcom/camss/camss-vfe.c | 17 +++++++++++++++--
+ drivers/media/platform/qcom/camss/camss-vfe.h |  1 +
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+index 319d1915898847..44856c6bf0ab0d 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -878,7 +878,10 @@ void vfe_isr_reset_ack(struct vfe_device *vfe)
+  */
+ void vfe_pm_domain_off(struct vfe_device *vfe)
+ {
+-	if (!vfe->genpd)
++	if (!vfe->genpd || !vfe->genpd_link)
++		return;
++
++	if (--vfe->genpd_link_count)
+ 		return;
+ 
+ 	device_link_del(vfe->genpd_link);
+@@ -896,6 +899,11 @@ int vfe_pm_domain_on(struct vfe_device *vfe)
+ 	if (!vfe->genpd)
+ 		return 0;
+ 
++	if (vfe->genpd_link) {
++		vfe->genpd_link_count++;
++		return 0;
++	}
++
+ 	vfe->genpd_link = device_link_add(camss->dev, vfe->genpd,
+ 					  DL_FLAG_STATELESS |
+ 					  DL_FLAG_PM_RUNTIME |
+@@ -903,6 +911,8 @@ int vfe_pm_domain_on(struct vfe_device *vfe)
+ 	if (!vfe->genpd_link)
+ 		return -EINVAL;
+ 
++	vfe->genpd_link_count = 1;
++
+ 	return 0;
+ }
+ 
+@@ -1939,8 +1949,11 @@ int msm_vfe_subdev_init(struct camss *camss, struct vfe_device *vfe,
+  */
+ void msm_vfe_genpd_cleanup(struct vfe_device *vfe)
+ {
+-	if (vfe->genpd_link)
++	if (vfe->genpd_link) {
+ 		device_link_del(vfe->genpd_link);
++		vfe->genpd_link = NULL;
++		vfe->genpd_link_count = 0;
++	}
+ 
+ 	if (vfe->genpd)
+ 		dev_pm_domain_detach(vfe->genpd, true);
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.h b/drivers/media/platform/qcom/camss/camss-vfe.h
+index ae9dad353a3783..77ad0a8ab7848c 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.h
++++ b/drivers/media/platform/qcom/camss/camss-vfe.h
+@@ -169,6 +169,7 @@ struct vfe_device {
+ 	struct camss_video_ops video_ops;
+ 	struct device *genpd;
+ 	struct device_link *genpd_link;
++	unsigned int genpd_link_count;
+ };
+ 
+ struct camss_subdev_resources;

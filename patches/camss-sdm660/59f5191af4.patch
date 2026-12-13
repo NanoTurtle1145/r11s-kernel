@@ -1,0 +1,68 @@
+From 59f5191af47e0a21ade93b2e6c99d56e44f2d678 Mon Sep 17 00:00:00 2001
+From: Kulesha Evgeniy <voovdop@gmail.com>
+Date: Wed, 18 Nov 2026 22:28:37 +0200
+Subject: [PATCH] media: camss: Fix CSIPHY clock rate selection on SDM660
+
+On SDM660 the CSIPHY has separate csiX_phy and csiphyX_timer clocks.
+Both clocks have rate tables, so csiphy_set_clock_rates() overwrites
+timer_clk_rate with the rate of the last clock it programs. The settle
+count calculation then uses the wrong rate.
+
+Only record the rate of the timer clock, and program every clock with
+the rate that was rounded for it. Also describe the 269.333 MHz rate of
+the SDM660 csiX_phy clocks so that they are set explicitly.
+
+Signed-off-by: Kulesha Evgeniy <voovdop@gmail.com>
+---
+ drivers/media/platform/qcom/camss/camss-csiphy.c | 5 +++--
+ drivers/media/platform/qcom/camss/camss.c        | 6 +++---
+ 2 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy.c b/drivers/media/platform/qcom/camss/camss-csiphy.c
+index 539ac4888b608b..3f6a17abaf83f9 100644
+--- a/drivers/media/platform/qcom/camss/camss-csiphy.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy.c
+@@ -180,9 +180,10 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
+ 				return -EINVAL;
+ 			}
+ 
+-			csiphy->timer_clk_rate = round_rate;
++			if (strstr(clock->name, "timer"))
++				csiphy->timer_clk_rate = round_rate;
+ 
+-			ret = clk_set_rate(clock->clk, csiphy->timer_clk_rate);
++			ret = clk_set_rate(clock->clk, round_rate);
+ 			if (ret < 0) {
+ 				dev_err(dev, "clk set rate failed: %d\n", ret);
+ 				return ret;
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+index 2123f6388e3d7e..3ee66f4070c679 100644
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -830,7 +830,7 @@ static const struct camss_subdev_resources csiphy_res_660[] = {
+ 				{ 0 },
+ 				{ 0 },
+ 				{ 100000000, 200000000, 269333333 },
+-				{ 0 } },
++				{ 269333333 } },
+ 		.reg = { "csiphy0", "csiphy0_clk_mux" },
+ 		.interrupt = { "csiphy0" },
+ 		.csiphy = {
+@@ -849,7 +849,7 @@ static const struct camss_subdev_resources csiphy_res_660[] = {
+ 				{ 0 },
+ 				{ 0 },
+ 				{ 100000000, 200000000, 269333333 },
+-				{ 0 } },
++				{ 269333333 } },
+ 		.reg = { "csiphy1", "csiphy1_clk_mux" },
+ 		.interrupt = { "csiphy1" },
+ 		.csiphy = {
+@@ -868,7 +868,7 @@ static const struct camss_subdev_resources csiphy_res_660[] = {
+ 				{ 0 },
+ 				{ 0 },
+ 				{ 100000000, 200000000, 269333333 },
+-				{ 0 } },
++				{ 269333333 } },
+ 		.reg = { "csiphy2", "csiphy2_clk_mux" },
+ 		.interrupt = { "csiphy2" },
+ 		.csiphy = {

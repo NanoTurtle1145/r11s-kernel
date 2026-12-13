@@ -1,0 +1,31 @@
+From ce30e60c068ad187948d4d51ed0d26cfe018ea45 Mon Sep 17 00:00:00 2001
+From: Kulesha Evgeniy <voovdop@gmail.com>
+Date: Wed, 18 Nov 2026 22:29:48 +0200
+Subject: [PATCH] media: camss: Allocate ISPIF on SDM660
+
+SDM660 has an ISPIF and the CAMSS resources already describe it, but
+camss_probe() only allocates the ISPIF object for the older SoCs. As a
+result msm_ispif_subdev_init() returns early and the ISPIF is not
+available in the media pipeline.
+
+Allocate the ISPIF for CAMSS_660 as well.
+
+Signed-off-by: Kulesha Evgeniy <voovdop@gmail.com>
+---
+ drivers/media/platform/qcom/camss/camss.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+index 3ee66f4070c679..69bc82c966a4e2 100644
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -5388,7 +5388,8 @@ static int camss_probe(struct platform_device *pdev)
+ 	if (camss->res->version == CAMSS_8x16 ||
+ 	    camss->res->version == CAMSS_8x39 ||
+ 	    camss->res->version == CAMSS_8x53 ||
+-	    camss->res->version == CAMSS_8x96) {
++	    camss->res->version == CAMSS_8x96 ||
++	    camss->res->version == CAMSS_660) {
+ 		camss->ispif = devm_kcalloc(dev, 1, sizeof(*camss->ispif), GFP_KERNEL);
+ 		if (!camss->ispif)
+ 			return -ENOMEM;
