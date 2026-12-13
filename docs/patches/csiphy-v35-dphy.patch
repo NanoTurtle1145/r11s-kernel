@@ -1,0 +1,131 @@
+--- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c	2026-12-13 23:13:20.628458042 +0800
++++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c	2026-12-13 23:13:20.630741324 +0800
+@@ -1022,6 +1022,84 @@
+ 	return settle_cnt;
+ }
+ 
++/*
++ * csiphy_gen1_config_lanes_v35 - Program the CSIPHY 3.5 D-PHY lanes
++ * @csiphy: CSIPHY device
++ * @cfg: CSIPHY configuration
++ * @settle_cnt: settle count
++ *
++ * This reproduces, write for write, what the vendor camera driver does in
++ * msm_csiphy_2phase_lane_config() for csiphy-v3.5 hardware, using the
++ * values of csiphy_v3_5_3ph[] from msm_csiphy_3_5_hwreg.h.
++ *
++ * Per lane (data lane position N at 0x200 * N, clock lane at 0x700):
++ *
++ *	#1	LNn_CFG7   (0x030) = 0x02
++ *	#2	LNn_CFG6   (0x02c) = 0x01
++ *	#3	LNn_CFG8   (0x034) = 0x03
++ *	#4	LNn_MISC1  (0x028) = 0x00
++ *	#5	LNn_CSI_LANE_CTRL15 (0x03c) = 0xb8
++ *	#6	LNn_CFG2   (0x004) = 0x08
++ *	#7	LNn_CFG3   (0x008) = settle_cnt
++ *	#8	LNn_CFG1   (0x000) = 0xd7	(data lanes)
++ *		lnck_cfg1  (0x700) = 0xc0	(clock lane, same register)
++ *	#9	LNn_CFG4   (0x00c) = 0xa5	(clock lane only)
++ *	#10	LNn_CFG5   (0x010) = 0x52
++ *	#11	LNn_CFG9   (0x038) = 0x01
++ *	#12	LNn_TEST_IMP (0x01c) = 0x0a
++ *
++ * The differences against the generic gen-1 sequence are the write order,
++ * MISC1 being written with 0x00 on every lane (the generic code only
++ * writes MISC1 = IS_CLKLANE = 0x04 on the clock lane) and the clock lane
++ * never seeing the 0xd7 data-lane LNn_CFG1 value.
++ */
++static void csiphy_gen1_config_lanes_v35(struct csiphy_device *csiphy,
++					 struct csiphy_config *cfg,
++					 u8 settle_cnt)
++{
++	struct csiphy_lanes_cfg *c = &cfg->csi2->lane_cfg;
++	int i, l;
++
++	for (i = 0; i <= c->num_data; i++) {
++		bool clk = (i == c->num_data);
++
++		l = clk ? 7 : c->data[i].pos * 2;
++
++		writel_relaxed(0x02, csiphy->base + CSIPHY_3PH_LNn_CFG7(l));
++		writel_relaxed(CSIPHY_3PH_LNn_CFG6_SWI_FORCE_INIT_EXIT,
++			       csiphy->base + CSIPHY_3PH_LNn_CFG6(l));
++		writel_relaxed(CSIPHY_3PH_LNn_CFG8_SWI_SKIP_WAKEUP |
++			       CSIPHY_3PH_LNn_CFG8_SKEW_FILTER_ENABLE,
++			       csiphy->base + CSIPHY_3PH_LNn_CFG8(l));
++		writel_relaxed(0x00, csiphy->base + CSIPHY_3PH_LNn_MISC1(l));
++		writel_relaxed(CSIPHY_3PH_LNn_CSI_LANE_CTRL15_SWI_SOT_SYMBOL,
++			       csiphy->base +
++			       CSIPHY_3PH_LNn_CSI_LANE_CTRL15(l));
++		writel_relaxed(CSIPHY_3PH_LNn_CFG2_LP_REC_EN_INT,
++			       csiphy->base + CSIPHY_3PH_LNn_CFG2(l));
++		writel_relaxed(settle_cnt,
++			       csiphy->base + CSIPHY_3PH_LNn_CFG3(l));
++		if (clk) {
++			/* LNn_CFG1 of the clock lane and lnck_cfg1 share 0x700 */
++			writel_relaxed(0xc0, csiphy->base +
++				       CSIPHY_3PH_LNn_CFG1(l));
++			writel_relaxed(CSIPHY_3PH_LNn_CFG4_T_HS_CLK_MISS_660,
++				       csiphy->base + CSIPHY_3PH_LNn_CFG4(l));
++		} else {
++			writel_relaxed(CSIPHY_3PH_LNn_CFG1_SWI_REC_DLY_PRG |
++				       0x17,
++				       csiphy->base + CSIPHY_3PH_LNn_CFG1(l));
++		}
++		writel_relaxed(CSIPHY_3PH_LNn_CFG5_T_HS_DTERM |
++			       CSIPHY_3PH_LNn_CFG5_HS_REC_EQ_FQ_INT,
++			       csiphy->base + CSIPHY_3PH_LNn_CFG5(l));
++		writel_relaxed(CSIPHY_3PH_LNn_CFG9_SWI_T_WAKEUP,
++			       csiphy->base + CSIPHY_3PH_LNn_CFG9(l));
++		writel_relaxed(CSIPHY_3PH_LNn_TEST_IMP_HS_TERM_IMP,
++			       csiphy->base + CSIPHY_3PH_LNn_TEST_IMP(l));
++	}
++}
++
+ static void csiphy_gen1_config_lanes(struct csiphy_device *csiphy,
+ 				     struct csiphy_config *cfg,
+ 				     u8 settle_cnt)
+@@ -1030,6 +1108,13 @@
+ 	int i, l = 0;
+ 	u8 val;
+ 
++	/* CAMSS_660 uses the csiphy-v3.5 PHY; program its D-PHY block the
++	 * way the vendor driver does. */
++	if (csiphy->camss->res->version == CAMSS_660) {
++		csiphy_gen1_config_lanes_v35(csiphy, cfg, settle_cnt);
++		return;
++	}
++
+ 	for (i = 0; i <= c->num_data; i++) {
+ 		if (i == c->num_data)
+ 			l = 7;
+@@ -1199,10 +1284,25 @@
+ 	else
+ 		csiphy_gen1_config_lanes(csiphy, cfg, settle_cnt);
+ 
+-	/* IRQ_MASK registers - disable all interrupts */
+-	for (i = 11; i < 22; i++) {
+-		writel_relaxed(0, csiphy->base +
+-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, i));
++	/* IRQ_MASK registers */
++	if (csiphy->camss->res->version == CAMSS_660) {
++		/* csiphy v3.5 masks, i.e. csiphy_v3_5_3ph cmn_ctrl11..cmn_ctrl21 */
++		static const u8 v35_irq_mask[11] = {
++			0xff, 0xff, 0xfb, 0xff, 0x7f, 0xff,
++			0xff, 0xef, 0xff, 0xff, 0xff,
++		};
++
++		for (i = 0; i < ARRAY_SIZE(v35_irq_mask); i++)
++			writel_relaxed(v35_irq_mask[i], csiphy->base +
++				       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset,
++								       11 + i));
++	} else {
++		/* disable all interrupts */
++		for (i = 11; i < 22; i++) {
++			writel_relaxed(0, csiphy->base +
++				       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset,
++								       i));
++		}
+ 	}
+ 
+ 	/* r11s debug: what actually landed in the PHY */

@@ -226,3 +226,61 @@ mainline 只写 `0x000 + 0x200*i` 那一组（CFG1/2/3/5/6/7/8/9 + TEST_IMP + CT
 - 2304x1728（1476 Mbps）和 4656x3496（1200 Mbps）两种模式都试过，都无 SOF
 - CSIPHY timer 时钟改成 vendor 的 269.333 MHz（settle 11→17）无效
 - 把 vendor 的 v3.5 模拟前端块整段写进去（单次/每 lane）无效
+
+## 7. 2026-12-13 深夜：根因确定 —— upstream 把 SDM660 的 ISPIF 弄丢了
+
+两条独立调研（`docs/research-mainline-status.md`、`docs/research-csid.md`）同时指向同一结论：
+
+**`9d95baf9fc "media: camss: Make ISPIF subdevice optional"`（2021-03）把 `camss->ispif`
+从内嵌结构体改成按版本分配指针，只给 `8x16/8x39/8x53/8x96`，SDM660 从此静默失去 ISPIF。**
+v5.11/v5.12 里 SDM660 是有 ISPIF 的。
+
+后果链条（实测吻合）：
+
+1. `camss.c` 不分配 `camss->ispif` → `msm_ispif_subdev_init()` 第一行就 return 0；
+2. `camss_link_entities()` 于是走 else 分支，直接连 CSID→VFE，**ISPIF 的 RDI 路由寄存器
+   （`ISPIF_VFE_m_RDI_INTF_n_*`、`CSI_RDI_CLK_MUX_SEL`）从来没被写过**；
+3. 所以 CSID 的 **test pattern 也到不了 VFE** —— 这正好解释了我们观察到的
+   "CSID testgen 也无 SOF"，把 sensor/PHY 从嫌疑名单里摘掉了；
+4. `sdm660-mainline` fork 已有整套修复（issue #270），并已在 Mi A2 / Redmi Note 6 Pro 上出图。
+
+### 已应用的三个上游/分支补丁（本地 camss 已编译部署）
+
+| 补丁 | 内容 | 位置 |
+| --- | --- | --- |
+| `ce30e60c06` | SDM660 也分配 ISPIF（2 行） | `camss.c` |
+| `3003e7d2be` | VFE genpd link 引用计数（**必带**，否则 `ispif_reset()` 后 `device_link_del(NULL)` 崩溃，我们已实际踩到） | `camss-vfe.c` / `.h` |
+| `59f5191af4` | CSIPHY 时钟率：`timer_clk_rate` 只由名字含 `timer` 的时钟写；`csiX_phy` 固定 269.333 MHz | `camss-csiphy.c` / `camss.c` |
+
+应用后媒体图里已经出现 `msm_ispif0..3`，链路变成 `csid0 → ispif0 → vfe0_rdi0`。
+
+### 另两个调研结论
+
+- **CSID ops 没选错**：vendor 的 `qcom,csid-v5.0` 本身就跑 v3.5 寄存器图，和 mainline
+  `csid_ops_4_7` 的地址/字段一致；唯一差异是 `CORE_CTRL_1` 低 4 位（mainline `0x9` /
+  vendor `0xF`），属可疑但未证实项。
+- **CSIPHY 的 `0x104..0x1CC` 那组是 C-PHY 寄存器**，不是 D-PHY；IMX398 是 D-PHY，
+  所以之前那几次"把 0x104 块写进去"的实验本来就无效。mainline 的 D-PHY 配置与 vendor
+  逐寄存器一致（只有 MISC1 / IRQ mask / ctrl7 几处小差异）。
+
+### 待办
+
+1. 恢复手机后验证 `csid0 → ispif0 → vfe0_rdi0` 是否能出帧；
+2. 若还不行，试 `CORE_CTRL_1 = 0xF`（`csid-research` 建议的 Patch 3）；
+3. 成功后再回头收拾：`arch-boot-attempts` 已经坑了我们一次（见 §8）。
+
+## 8. 教训：headless 测试机不能有 "崩溃就回退 Debian" 的逻辑
+
+两次调试崩溃（`/dev/mem` 读断电的 CSIPHY 块、ISPIF 未打 genpd 补丁）让
+`/arch-boot-attempts` 涨到 2，initramfs 于是回退到 Debian，而 Debian 上没有 sshd，
+手机彻底失联（有网、OPPO MAC、但 0 个端口开放）。
+
+已修改 `/home/nt/项目/r11s-dualboot/initramfs/init`：
+
+- 默认目标固定为 `arch`（不再读 `/roots-choice`）；
+- 删掉 "arch 连续失败 2 次 → 回退 debian" 的分支，改成每次启动都清零
+  `/arch-boot-attempts`；
+- 仅保留 "Arch rootfs 挂不上 → debian / 紧急 USB ACM shell" 这道保险。
+
+恢复镜像：`/home/nt/项目/r11s-dualboot/out/boot-recovery-force-arch.img`
+（内核/DTB 取自当前 boot 分区镜像，只换了 initramfs）。
