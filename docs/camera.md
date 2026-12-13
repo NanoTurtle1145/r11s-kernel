@@ -79,15 +79,37 @@ NACK，表现为 `Error writing reg 0x0301: -6`。只有 16 位数值寄存器
   `VFE sof timeout` / `VFE reg update timeout` / `VFE halt timeout`。
   CSIPHY 侧已确认：4 lane、link 738 MHz、settle=11、ctrl5=0xd5、PHY 已上电。
 
+### 2026-12-13 晚补充证据（CSI-2 数据通路）
+
+用动态调试（`echo 'module qcom_camss +p' > /sys/kernel/debug/dynamic_debug/control`）
+抓到的关键事实：
+
+1. 打开 CSID 内置测试图形发生器（`v4l2-ctl -d /dev/v4l-subdev3 --set-ctrl=test_pattern=1`，
+   只留 `msm_csid0:1 -> msm_vfe0_rdi0:0` 链路）**同样收不到帧** → 说明问题不在
+   传感器/PHY，而在 CSID→VFE 这一段。
+2. 整段推流期间 VFE 只收到两次中断：
+   `status0=0x80000000`（BIT31 RESET_ACK）和 `status1=0x00000100`（BIT8 BUS_BDG_HALT_ACK）。
+   **没有任何 `line_n_REG_UPDATE`（status0 BIT(1)）和 `RDIn_SOF`（status1 BIT(29+n)）**。
+   所以 `VFE sof timeout` / `VFE reg update timeout` 的根因是 VFE 根本没执行 reg update。
+3. `/proc/interrupts`：推流期间 vfe0 中断计数只 +1，与上面吻合。
+4. 媒体拓扑里**没有 msm_ispif 实体**——`sdm660.dtsi` 里根本没有 ispif 节点，
+   `msm_ispif_subdev_init()` 被跳过。mainline 的 `ispif_res_660` 是存在的，
+   说明上游本来预期 sdm660 有 ISPIF，但 DT 里缺失。
+5. 硬件版本：`VFE:0 HW Version = 8.0.3`、`CSID:0 HW Version = 5.0.0`
+   （camss 给 sdm660 选的是 `csid_ops_4_7` / `vfe_ops_4_8`，版本号与 ops 是否匹配待核实）。
+
 ### 下一步排查方向（CSI-2 数据通路）
 
-1. 在 `camss-csid.c: csid_set_stream()` 打印 `csid->phy.lane_cnt` /
-   `lane_assign` / `en_vc`，确认 CSID 真的按 4 lane 配置。
-2. dump CSID 的 RX_CFG / LANE_CTRL / IRQ 状态寄存器，看有没有收到包。
-3. 试 `csiphy0_clk_mux` 是否需要写 1（mainline 3ph 驱动从不写它）。
-4. 换 4656x3496（1200 Mbps）模式，排除 1476 Mbps 下 PHY 时序问题。
-5. 参考 sdm660 其它机型（whyred/lavender）mainline camss 的可用性——目前
-   上游 sdm660 相机基本没人跑通，可能是 camss 侧更深的问题。
+1. **补 ISPIF 节点**：在 `sdm660.dtsi`（或板级 dts）里加 `ispif@ca31000`
+   （compatible "qcom,ispif-v3.0"，clocks/reg/irq 参照 `ispif_res_660`），
+   让 camss 注册 msm_ispif，并把 csid→ispif→vfe 的链路接起来。
+   这是目前最可疑的一环：sdm660 的 CSID 输出很可能是经 ISPIF 路由到 VFE 的。
+2. 核对 `csid_ops_4_7` / `vfe_ops_4_8` 的寄存器偏移是否真的是 sdm660 的
+   （CSID 报 5.0.0、VFE 报 8.0.3，与 ops 代次需要交叉验证）。
+3. 在 VFE 侧打印 `VFE_0_BUS_CMD` 读写值和 `VFE_0_IRQ_MASK_0/1`，
+   确认 reg_update 命令确实下发且掩码打开。
+4. 换 4656x3496（1200 Mbps）模式，排除 1476 Mbps 下 PHY 时序问题
+   （但测试图形也失败，优先级降低）。
 
 ## 5. 部署方法
 
