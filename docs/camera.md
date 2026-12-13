@@ -168,3 +168,61 @@ modprobe imx398        # udev 也会按 modalias 自动加载
 
 调试开关 `imx398_keep_power=1`：probe 后停在上电状态不继续初始化，
 方便用 `/dev/i2c-5` 直接从用户态读写寄存器。
+
+## 6. 2026-12-13 末：找到 vendor 的 CSIPHY 驱动源码（关键）
+
+来源：`arter97/android_kernel_xiaomi_sdm660`（同 sdm660 平台，Qualcomm camera_v2）
+- `drivers/media/platform/msm/camera_v2/sensor/csiphy/msm_csiphy.c`
+- `.../csiphy/include/msm_csiphy_3_5_hwreg.h`（**csiphy 3.5 的寄存器表**）
+
+已存档到 `vendor-camera/xiaomi-sdm660-csiphy/`。
+
+### vendor v3.5 的寄存器映射与 mainline 3ph-1.0 **不一致**
+
+vendor 的 `struct csiphy_reg_3ph_parms_t csiphy_v3_5_3ph` 是按结构体顺序
+**位置初始化**的（每个 `{addr, data}` 就是 `struct csiphy_reg_t`），所以能直接
+还原出每个成员的真实地址：
+
+| 成员 | 地址 | init 值 |
+| --- | --- | --- |
+| cmn_ctrl5 | 0x814 | 0x00 |
+| cmn_ctrl6 | 0x818 | 0x01 |
+| lnn_ctrl34 | 0x188 | 0x7f |
+| lnn_ctrl35 | 0x18c | 0x7f |
+| lnn_ctrl36 | 0x190 | 0x00 |
+| lnn_ctrl1 | **0x104** | 0x06 |
+| lnn_ctrl2 | **0x108** | 0x00 |
+| lnn_ctrl3 | **0x10c** | 0x00 |
+| lnn_ctrl5 | 0x114 | 0x20 |
+| lnn_ctrl6 | 0x118 | 0x3e |
+| lnn_ctrl7..11 | 0x11c..0x12c | 0x41,0x41,0x7f,0x00,0x00 |
+| lnn_ctrl12..20 | 0x130..0x154 | 0x01,0x00,0x00,0x10,0x01,0x12,0xfe,0x01,0x00 |
+| lnn_ctrl21..27 | 0x15c..0x174 | 0x33,0x02,0x48,0xa0,0x17,0x41,0x41 |
+| ... | 0x178..0x1cc | 0x3e,0x00,0x00,0x7f,0x10 |
+
+而 mainline 的 3ph-1.0 是：
+
+```
+CSIPHY_3PH_LNn_CFG1(n) = 0x000 + 0x100 * n     /* 每 lane 0x200 步进，pos*2 */
+```
+
+两边**每 lane 的基址差 0x100**：vendor 把"模拟前端/时序"寄存器放在 `0x104 + 0x200*i`，
+mainline 只写 `0x000 + 0x200*i` 那一组（CFG1/2/3/5/6/7/8/9 + TEST_IMP + CTRL15）。
+
+更关键的是 **settle 写在不同地址**：
+- mainline：`LNn_CFG3(l)` = `0x008 + 0x200*pos`
+- vendor：`lnn_ctrl2/ctrl3` = `0x108 + 0x200*i`（高字节/低字节分开写）
+
+已做过两次实验（把 0x104..0x1CC 这段按 lane 写进去），**都没能让 VFE 收到 SOF**，
+但实验里 settle 仍写在 mainline 的 0x008，没按 vendor 写到 0x108/0x10C。
+**下一次应当把 settle 也写到 0x108/0x10C**，并且补上 vendor 的
+`lnn_ctrl21/23/26/27`（0x15c/0x164/0x16c/0x170 一带，vendor 在启流时逐 lane 写）。
+
+另外 vendor 的 init 数组末尾 `{0x0,0x0}` + `{0x700,0xC0}`：时钟 lane（0x700）
+的 CFG1 初值是 0xC0，mainline 直接写 0xD7。
+
+### 其它已排除项
+
+- 2304x1728（1476 Mbps）和 4656x3496（1200 Mbps）两种模式都试过，都无 SOF
+- CSIPHY timer 时钟改成 vendor 的 269.333 MHz（settle 11→17）无效
+- 把 vendor 的 v3.5 模拟前端块整段写进去（单次/每 lane）无效
