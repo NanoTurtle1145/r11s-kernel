@@ -341,3 +341,49 @@ after:   R 0x3000 = 0x55   R 0x0307 = 0xf6   R 0x0016 = 0xb9
    或者打开手机检查主摄排线是否插好。
 2. 若硬件正常，则回到"找传感器地址"：逐个变体上电 + 扫 CCI 总线（已经做过 3 个变体）。
 3. 恢复后验证 ISPIF 管线时记得：**先确认传感器有应答**再谈出帧。
+
+## 11. 2026-12-14 深夜：真正的传感器找到了 —— Samsung S5K2P7 @ CCI0 0x2D
+
+顺着 vendor 内核日志（`/dev/disk/by-partlabel/logdump`）里的 EEPROM 识别结果：
+
+```
+msm_eeprom_read_sensor:1922: position 0, sensorID = 0x3d  sensor_name:s5k2p7sq
+msm_eeprom_read_sensor:1922: position 1, sensorID = 0x1b  sensor_name:imx371
+msm_eeprom_read_sensor:1922: position 2, sensorID = 0x3f  sensor_name:s5k2t7sm
+```
+
+这台 R11s 的主摄是 **Samsung S5K2P7**（16MP），不是 IMX398。vendor 设备树里 R11s 的
+`camera@0` 节点也写着 `qcom,eeprom-src = <&eeprom0 &eeprom4>`，其中 `eeprom4` 就是
+`s5k2p7sq_cat24c64`（0xa0 → 0x50，挂 CCI0）。
+
+### 关键：复位脉冲
+
+`reset-gpios` 是 `GPIO_ACTIVE_LOW`，之前驱动只是"让线保持高电平"，从来没有拉低过。
+加上 **先拉低复位 → 上电 + MCLK 稳定 → 再释放** 之后，CCI0 上立刻出现：
+
+- **0x2D = S5K2P7**（读 0x0000/0x0001 = 0x21 0x07 → chip id 0x2107）
+- **0x0C = AK7374 对焦马达**（VAF 上电后才出现）
+- 0x50 = 模块 EEPROM（s5k2p7sq_cat24c64）
+
+### 已完成
+
+- `drivers/s5k2p7.c`：S5K2P7 的 V4L2 子设备驱动（从 imx398 模板改），16-bit 大端寄存器，
+  chip id 0x2107 @0x0000，复位脉冲 + VAF，2320x1744 模式，link freq 738 MHz。
+  模式表来自 `libmmcamera_s5k2p7sq.so`（并参考 MTK 开源驱动 `s5k2p7mipiraw_Sensor.c` 补了
+  init1/init2 两张公共初始化表）。
+- DTS：`cci_i2c0` 0x2D + csiphy0 4-lane；`&cci_i2c1` 的旧 imx398 节点删掉。
+- 状态：驱动 probe 成功（`S5K2P7 detected (chip id 0x2107)` / `S5K2P7 ready, 4 lanes, 2320x1744`），
+  模式表写入后寄存器读回正确（0x0340=0x0e38、0x0342=0x1400、0x034c=0x0910、0x0114=0x0300），
+  写 0x0100=1 进入 streaming 也能读回 0x01。
+- 但 **CSIPHY/CSID 收不到任何数据**（VFE SOF timeout，CSID ISR 只有 reset bit），
+  sensor 侧还在排查：试过 OPPO 模式表、MTK init1+init2、MTK preview 表、bank 选择(0x6028)、
+  延时、link freq 700/738 MHz —— 均无 MIPI 输出。
+- 已确认 CSID→ISPIF→VFE 链路本身是好的（CSID 内置测试图形成功出帧）。
+
+### 下一步
+
+1. 排查 sensor 为何不输出 MIPI：可能还缺某段初始化（如 PLL/模拟配置、0x6028 bank 语义），
+   或 CSIPHY 配置（D-PHY settle / lane）对这颗粒子不对。
+2. 可用 MTK 开源驱动（`s5k2p7mipiraw_Sensor.c`）做对照：它的 `streaming_control` 是
+   `write 0x6214=0x7970; write 0x0100=1`，init 是 `0x6028=0x4000; 0x0100=0; delay 3ms` +
+   init1 + init2，模式表是 preview/capture 那几张 37 项表。

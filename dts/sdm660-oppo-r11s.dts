@@ -211,18 +211,17 @@
 		port@0 {
 			reg = <0>;
 
-			/* CSIPHY0 = 后主 IMX398，4-lane D-PHY。
-			 * 注意 3PH 驱动的 lane 使能位是 BIT(pos*2)，所以必须用 0-3
-			 * （0xd5 = clock + 4 条数据 lane）；用 1-4 会溢出 u8 变成只开 3 lane。 */
 			csiphy0_ep: endpoint {
 				data-lanes = <0 1 2 3>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
-				remote-endpoint = <&imx398_ep>;
+				remote-endpoint = <&s5k2p7_ep>;
 			};
 		};
 
 		port@1 {
 			reg = <1>;
+
+
 		};
 
 		port@2 {
@@ -1231,10 +1230,14 @@ pwrcl_opp_table: opp-table-cluster-silver {
 	};
 };
 
-&cci_i2c1 {
-	imx398: camera-sensor@54 {
-		compatible = "sony,imx398";
-		reg = <0x54>;	/* 实测：挂在 CCI1 (i2c-5)，地址 0x54；chip id 0x0398，0x3000 可写回读 */
+&cci_i2c0 {
+	/* Samsung S5K2P7 (16MP main camera), 7-bit address 0x2d on CCI0.
+	 * Found via vendor log: position 0 = s5k2p7sq; the EEPROM at 0x50 is
+	 * s5k2p7sq_cat24c64 and the VCM at 0x0c is AK7374.  Without a reset
+	 * pulse the sensor never answers on I2C. */
+	s5k2p7: camera-sensor@2d {
+		compatible = "samsung,s5k2p7";
+		reg = <0x2d>;
 		status = "okay";
 
 		pinctrl-names = "default", "suspend";
@@ -1249,16 +1252,14 @@ pwrcl_opp_table: opp-table-cluster-silver {
 		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
 		vana-gpios = <&tlmm 50 GPIO_ACTIVE_HIGH>;
 		vdig-gpios = <&pm660l_gpios 4 GPIO_ACTIVE_HIGH>;
+		vaf-gpios = <&tlmm 1 GPIO_ACTIVE_HIGH>;
 
-		/* vendor: cam_vio = pm660_l11 (1.78-1.95V)
-		 *         cam_vana = pm660l_bob (3.3-3.6V)
-		 *         cam_vdig = pm660_s5  (1.35V)   <-- 之前停在 1.224V！ */
 		vio-supply = <&vreg_l11a_1p8>;
 		vana-supply = <&vreg_bob>;
 		vdig-supply = <&vreg_s5a_1p35>;
 
 		port {
-			imx398_ep: endpoint {
+			s5k2p7_ep: endpoint {
 				data-lanes = <0 1 2 3>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				remote-endpoint = <&csiphy0_ep>;
@@ -1266,3 +1267,4 @@ pwrcl_opp_table: opp-table-cluster-silver {
 		};
 	};
 };
+
