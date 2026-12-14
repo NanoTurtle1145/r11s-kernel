@@ -557,6 +557,7 @@ static int s5k2p7_init_controls(struct s5k2p7 *sensor)
 {
 	struct v4l2_ctrl_handler *hdl = &sensor->ctrl_handler;
 	const struct s5k2p7_mode *mode = sensor->cur_mode;
+	struct v4l2_fwnode_device_properties props;
 	s64 pixel_rate;
 	int ret;
 
@@ -610,6 +611,18 @@ static int s5k2p7_init_controls(struct s5k2p7 *sensor)
 		return hdl->error;
 	}
 
+	/* Report the sensor mounting rotation (DT "rotation") so libcamera /
+	 * userspace can rotate the image upright. */
+	ret = v4l2_fwnode_device_parse(sensor->sd.dev, &props);
+	if (ret)
+		return ret;
+	ret = v4l2_ctrl_new_fwnode_properties(hdl, &s5k2p7_ctrl_ops, &props);
+	if (ret) {
+		dev_err(sensor->sd.dev, "fwnode properties failed: %d\n", ret);
+		v4l2_ctrl_handler_free(hdl);
+		return ret;
+	}
+
 	sensor->sd.ctrl_handler = hdl;
 	return 0;
 }
@@ -633,7 +646,7 @@ static int s5k2p7_get_pad_format(struct v4l2_subdev *sd,
 		fmt->format.width = mode->width;
 		fmt->format.height = mode->height;
 		fmt->format.field = V4L2_FIELD_NONE;
-		fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
+		fmt->format.code = MEDIA_BUS_FMT_SGBRG10_1X10;
 		fmt->format.colorspace = V4L2_COLORSPACE_RAW;
 		fmt->format.ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
 		fmt->format.quantization = V4L2_QUANTIZATION_DEFAULT;
@@ -662,7 +675,7 @@ static int s5k2p7_set_pad_format(struct v4l2_subdev *sd,
 
 	fmt->format.width = mode->width;
 	fmt->format.height = mode->height;
-	fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	fmt->format.code = MEDIA_BUS_FMT_SGBRG10_1X10;
 	fmt->format.field = V4L2_FIELD_NONE;
 	fmt->format.colorspace = V4L2_COLORSPACE_RAW;
 
@@ -686,7 +699,7 @@ static int s5k2p7_enum_mbus_code(struct v4l2_subdev *sd,
 	if (code->index > 0)
 		return -EINVAL;
 
-	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	code->code = MEDIA_BUS_FMT_SGBRG10_1X10;
 	return 0;
 }
 
@@ -696,7 +709,7 @@ static int s5k2p7_enum_frame_size(struct v4l2_subdev *sd,
 {
 	if (fse->index >= ARRAY_SIZE(supported_modes))
 		return -EINVAL;
-	if (fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
+	if (fse->code != MEDIA_BUS_FMT_SGBRG10_1X10)
 		return -EINVAL;
 
 	fse->min_width = supported_modes[fse->index].width;
@@ -718,7 +731,7 @@ static int s5k2p7_init_state(struct v4l2_subdev *sd,
 
 	mf->width = supported_modes[0].width;
 	mf->height = supported_modes[0].height;
-	mf->code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	mf->code = MEDIA_BUS_FMT_SGBRG10_1X10;
 	mf->field = V4L2_FIELD_NONE;
 	mf->colorspace = V4L2_COLORSPACE_RAW;
 	mf->ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;

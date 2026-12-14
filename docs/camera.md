@@ -454,3 +454,17 @@ MIPI 相关寄存器语义；换 4608x3456 模式试；或用 vendor 的 ColorOS
 - **方向**：当前输出为 2312x1744 横向；用户把照片顺时针转了 90° 后使用
   （如果要让驱动/相机直接出竖图，可加 mirror/flip 或让 app 设置 V4L2_CID_ROTATE）。
 - 每帧 5,064,576 字节（2904x1744，MIPI RAW10 packed，stride 2904 = 2320*10/8 + 4 对齐）。
+
+## 15. 颜色 / 方向 / CMA（2026-12-15 00:50 完成）
+
+- **Bayer 顺序是 GBRG**（不是 RGGB，也不是 GRBG）：媒体总线 code `MEDIA_BUS_FMT_SGBRG10_1X10`
+  （V4L2 `pGAA`）。之前按 RGGB 解 → 蓝发变绿；改成 GRBG 后 R/B 互换；最终 **GBRG** 正确。
+- **方向**：传感器原生输出左转 90°。DTS 传感器节点加 `rotation = <270>`，驱动里用
+  `v4l2_fwnode_device_parse()` + `v4l2_ctrl_new_fwnode_properties()` 注册
+  `V4L2_CID_CAMERA_SENSOR_ROTATION`；plasma-camera 读 `properties::Rotation` → 软件顺时针转 90°
+  → 预览/照片正立、竖构图（1744×2312）。
+- **CMA 128 MiB**：32 MiB 默认 CMA 在显示缓冲占用后不够相机（libcamera 软件 ISP 要 16 MiB 帧缓冲），
+  表现为 `dma-heap allocation failure` → plasma-camera “The configuration is not valid”。
+  DTS 加 `linux,cma`（`size = 0x8000000`, `linux,cma-default`）。
+- plasma-camera 日志里 “Camera offset orientation: 270” 确认 Rotation 生效；
+  image_0020（1744×2312 竖图）颜色方向都正确（蓝发/红蝴蝶结/红眼）。

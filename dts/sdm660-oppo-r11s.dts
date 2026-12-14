@@ -125,6 +125,21 @@
 			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
 		};
 
+		/* The camera stack needs several 16 MiB buffers at once
+		 * (raw 2320x1744 + libcamera software-ISP debug buffers).
+		 * With the 32 MiB Kconfig default the display already uses
+		 * most of CMA and the camera fails to allocate ("dma-heap
+		 * allocation failure" -> plasma-camera "configuration is not
+		 * valid").  Give CMA 128 MiB. */
+		linux,cma {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
+			reusable;
+			alignment = <0x00 0x400000>;
+			size = <0x00 0x8000000>;
+			linux,cma-default;
+		};
+
 		ramoops@a0000000 {
 			/* Enable panic/oops record capture (dmesg-ramoops-0) for
 			 * debugging; keep console + pmsg within the 4 MiB region.
@@ -1264,6 +1279,11 @@ pwrcl_opp_table: opp-table-cluster-silver {
 		vio-supply = <&vreg_l11a_1p8>;
 		vana-supply = <&vreg_bob>;
 		vdig-supply = <&vreg_s5a_1p35>;
+
+		/* Sensor is mounted so that its native output is rotated 90
+		 * degrees counter-clockwise; userspace rotates it clockwise
+		 * to make the preview/photos upright. */
+		rotation = <270>;
 
 		port {
 			s5k2p7_ep: endpoint {
