@@ -468,3 +468,15 @@ MIPI 相关寄存器语义；换 4608x3456 模式试；或用 vendor 的 ColorOS
   DTS 加 `linux,cma`（`size = 0x8000000`, `linux,cma-default`）。
 - plasma-camera 日志里 “Camera offset orientation: 270” 确认 Rotation 生效；
   image_0020（1744×2312 竖图）颜色方向都正确（蓝发/红蝴蝶结/红眼）。
+
+## 16. 对焦（AK7374 VCM）现状
+
+- `ak7375` VCM 驱动（`CONFIG_VIDEO_AK7375=m`，树里自带）已编译并加载；DT 在 `&cci_i2c0` 加
+  `camera-lens@c`（compatible asahi-kasei,ak7375, reg 0x0c）+ 两个占位 fixed regulator
+  （VAF 实际由 sensor 的 `vaf-gpios` gpio1 上电），sensor 节点加 `lens-focus = <&vcm_ak7374>`。
+- 结果：`ak7375 4-000c` 作为 lens 实体注册（ancillary link 到 sensor，libcamera 可发现），
+  其 `/dev/v4l-subdev` 暴露 `focus_absolute`（0..4095）。
+- **限制**：libcamera 0.7.2 的 simple pipeline + `ipa_soft_simple` **没有 AF 实现**
+  （simple.cpp 不处理 lens，ipa_soft_simple 无 AF 符号），plasma-camera 的 AF 控件不可用。
+  只能手动 `v4l2-ctl -d /dev/v4l-subdevN --set-ctrl=focus_absolute=...` 或自己写对比度 AF。
+- 曾用 13 个位置做对比度扫描，但当时画面全黑无纹理（帧 min61/max73），锐度无变化，未验证成功。
