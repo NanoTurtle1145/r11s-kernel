@@ -57,9 +57,11 @@
 #define S5K2P7_VTS_MAX			0x7fff
 #define S5K2P7_EXPOSURE_MIN		4
 #define S5K2P7_EXPOSURE_STEP		1
-#define S5K2P7_GAIN_MIN			0
-#define S5K2P7_GAIN_MAX			0xffff
-#define S5K2P7_GAIN_DEFAULT		0x20
+/* V4L2 analogue gain is expressed in 1/1000 units (1000 = 1x).  The
+ * sensor's 0x0204 register is gain/2 in Q5: 0x20 = 1x, 0x400 = 32x. */
+#define S5K2P7_GAIN_MIN			1000
+#define S5K2P7_GAIN_MAX			32000
+#define S5K2P7_GAIN_DEFAULT		1000
 #define S5K2P7_GAIN_STEP		1
 
 static bool s5k2p7_keep_power;
@@ -127,233 +129,50 @@ static inline struct s5k2p7 *to_s5k2p7(struct v4l2_subdev *sd)
 }
 
 /* vendor init sequence, OPPO 17011 libmmcamera_s5k2p7.so (1003 entries) */
-/* Common init sequence for the S5K2P7, from the MediaTek reference
- * driver (s5k2p7mipiraw_Sensor.c, addr_data_pair_init1/2).  The OPPO
- * vendor library only carries the per-mode tables; the sensor needs this
- * common init before it will emit MIPI. */
-static const struct cci_reg_sequence s5k2p7_init1_regs[] = {
+/* OPPO vendor init table: libmmcamera_s5k2p7sq.so file 0x15014, 38 records */
+static const struct cci_reg_sequence s5k2p7_oppo_init_regs[] = {
 	{ CCI_REG16(0x6214), 0x7971 },
 	{ CCI_REG16(0x6218), 0x7150 },
-	{ CCI_REG16(0xf444), 0x0801 },
-	{ CCI_REG16(0xf43a), 0x000c },
-	{ CCI_REG16(0xf472), 0x0014 },
-	{ CCI_REG16(0xf406), 0xffff },
-	{ CCI_REG16(0xf40a), 0x001f },
-	{ CCI_REG16(0xf43e), 0x0000 },
-	{ CCI_REG16(0xf440), 0x002f },
-	{ CCI_REG16(0xf442), 0x64c6 },
-	{ CCI_REG16(0xf43c), 0x0090 },
-	{ CCI_REG16(0xf474), 0x0000 },
-	{ CCI_REG16(0xf494), 0x0810 },
-	{ CCI_REG16(0xf496), 0x0000 },
-	{ CCI_REG16(0xf470), 0x0010 },
-	{ CCI_REG16(0xf47c), 0x0014 },
-	{ CCI_REG16(0xf47e), 0x0000 },
-	{ CCI_REG16(0xf486), 0x0007 },
-	{ CCI_REG16(0xf488), 0x0008 },
-	{ CCI_REG16(0xf48a), 0x0000 },
-	{ CCI_REG16(0xf262), 0x0001 },
-	{ CCI_REG16(0xf498), 0x001d },
-	{ CCI_REG16(0xf4cc), 0x0dec },
-	{ CCI_REG16(0xf4ce), 0x0df4 },
-	{ CCI_REG16(0xa3fc), 0x0100 },
-	{ CCI_REG16(0xa3fe), 0x0000 },
-	{ CCI_REG16(0xb138), 0x0000 },
+	{ CCI_REG16(0xf51a), 0x0076 },
+	{ CCI_REG16(0x3256), 0x0001 },
+	{ CCI_REG16(0x3274), 0x00e2 },
+	{ CCI_REG16(0x35aa), 0x000f },
+	{ CCI_REG16(0x35ce), 0x0011 },
+	{ CCI_REG16(0x3276), 0x00b9 },
+	{ CCI_REG16(0x35ac), 0x000f },
+	{ CCI_REG16(0x35d0), 0x0011 },
 	{ CCI_REG16(0x6028), 0x2000 },
-	{ CCI_REG16(0x602a), 0x1f94 },
-	{ CCI_REG16(0x6f12), 0x4010 },
-	{ CCI_REG16(0x602a), 0x1ebc },
-	{ CCI_REG16(0x6f12), 0x8080 },
-	{ CCI_REG16(0x602a), 0x21b0 },
+	{ CCI_REG16(0x602a), 0x1c50 },
+	{ CCI_REG16(0x6f12), 0x1600 },
+	{ CCI_REG16(0x602a), 0x3684 },
+	{ CCI_REG16(0x6f12), 0xffff },
+	{ CCI_REG16(0x6f12), 0xffff },
+	{ CCI_REG16(0x602a), 0x368c },
 	{ CCI_REG16(0x6f12), 0x0000 },
-	{ CCI_REG16(0x6f12), 0x01f0 },
-	{ CCI_REG16(0x6f12), 0x01ff },
-	{ CCI_REG16(0x6f12), 0x6486 },
+	{ CCI_REG16(0x6f12), 0x0000 },
+	{ CCI_REG16(0x3092), 0x0200 },
+	{ CCI_REG16(0x3088), 0x0101 },
+	{ CCI_REG16(0x3816), 0x0180 },
+	{ CCI_REG16(0x3818), 0x0180 },
+	{ CCI_REG16(0x37de), 0x1304 },
+	{ CCI_REG16(0x6028), 0x2000 },
+	{ CCI_REG16(0x602a), 0x1b30 },
+	{ CCI_REG16(0x6f12), 0x0100 },
+	{ CCI_REG16(0x602a), 0x1b32 },
+	{ CCI_REG16(0x6f12), 0x0140 },
+	{ CCI_REG16(0x602a), 0x1b34 },
+	{ CCI_REG16(0x6f12), 0x0140 },
+	{ CCI_REG16(0x602a), 0x1b36 },
+	{ CCI_REG16(0x6f12), 0x64c6 },
+	{ CCI_REG16(0x602a), 0x1b38 },
 	{ CCI_REG16(0x6f12), 0x64a6 },
+	{ CCI_REG16(0x602a), 0x1b3a },
 	{ CCI_REG16(0x6f12), 0xf442 },
-	{ CCI_REG16(0x602a), 0x2250 },
-	{ CCI_REG16(0x6f12), 0x03e8 },
-	{ CCI_REG16(0x602a), 0x1b26 },
-	{ CCI_REG16(0x6f12), 0x0000 },
-	{ CCI_REG16(0x602a), 0x1ae2 },
-	{ CCI_REG16(0x6f12), 0x0105 },
-	{ CCI_REG16(0x6f12), 0x0105 },
-	{ CCI_REG16(0x602a), 0x1aea },
-	{ CCI_REG16(0x6f12), 0x00f0 },
-	{ CCI_REG16(0x602a), 0x1acc },
-	{ CCI_REG16(0x6f12), 0x0100 },
-	{ CCI_REG16(0x6028), 0x2000 },
+	{ CCI_REG16(0x31fa), 0x0001 },
 };
 
-static const struct cci_reg_sequence s5k2p7_init2_regs[] = {
-	{ CCI_REG16(0x6028), 0x4000 },
-	{ CCI_REG16(0x3190), 0x0008 },
-	{ CCI_REG16(0x3246), 0x0001 },
-	{ CCI_REG16(0x3588), 0x0069 },
-	{ CCI_REG16(0x358e), 0x005e },
-	{ CCI_REG16(0x3594), 0x004d },
-	{ CCI_REG16(0x359a), 0x0010 },
-	{ CCI_REG16(0x35a0), 0x0065 },
-	{ CCI_REG16(0x35a6), 0x0062 },
-	{ CCI_REG16(0x35ac), 0x0049 },
-	{ CCI_REG16(0x35b8), 0x004b },
-	{ CCI_REG16(0x37e6), 0x0001 },
-	{ CCI_REG16(0x37e8), 0x001b },
-	{ CCI_REG16(0x37fa), 0x007f },
-	{ CCI_REG16(0x37c0), 0x0907 },
-	{ CCI_REG16(0x37c8), 0x300f },
-	{ CCI_REG16(0x37ca), 0x1813 },
-	{ CCI_REG16(0x37cc), 0x0f18 },
-	{ CCI_REG16(0x37ce), 0x1305 },
-	{ CCI_REG16(0x37d0), 0x0803 },
-	{ CCI_REG16(0x37d2), 0x0404 },
-	{ CCI_REG16(0x37e4), 0x0064 },
-	{ CCI_REG16(0x37f8), 0x0001 },
-	{ CCI_REG16(0x37fc), 0x0107 },
-	{ CCI_REG16(0x31aa), 0x0001 },
-	{ CCI_REG16(0x31b2), 0x0035 },
-	{ CCI_REG16(0x37ea), 0x004e },
-	{ CCI_REG16(0x37ec), 0x004d },
-	{ CCI_REG16(0x37f0), 0x0004 },
-	{ CCI_REG16(0x37f2), 0x0004 },
-	{ CCI_REG16(0x37f6), 0x0001 },
-	{ CCI_REG16(0x3218), 0x01c0 },
-	{ CCI_REG16(0x3252), 0x00bc },
-	{ CCI_REG16(0x3258), 0x00df },
-	{ CCI_REG16(0x325e), 0x00ba },
-	{ CCI_REG16(0x3264), 0x00e1 },
-	{ CCI_REG16(0x326a), 0x00b8 },
-	{ CCI_REG16(0x3270), 0x01e8 },
-	{ CCI_REG16(0x3276), 0x00bc },
-	{ CCI_REG16(0x327c), 0x01e6 },
-	{ CCI_REG16(0x3282), 0x00b8 },
-	{ CCI_REG16(0x3288), 0x00fd },
-	{ CCI_REG16(0x32b8), 0x00b8 },
-	{ CCI_REG16(0x32ca), 0x00df },
-	{ CCI_REG16(0x32d0), 0x00f7 },
-	{ CCI_REG16(0x32f4), 0x01e4 },
-	{ CCI_REG16(0x333c), 0x00ba },
-	{ CCI_REG16(0x3342), 0x0125 },
-	{ CCI_REG16(0x3348), 0x01e6 },
-	{ CCI_REG16(0x3354), 0x00be },
-	{ CCI_REG16(0x335a), 0x0121 },
-	{ CCI_REG16(0x3360), 0x01ea },
-	{ CCI_REG16(0x3390), 0x00b8 },
-	{ CCI_REG16(0x3396), 0x014c },
-	{ CCI_REG16(0x339c), 0x01e4 },
-	{ CCI_REG16(0x33a2), 0x00c0 },
-	{ CCI_REG16(0x33a8), 0x00d7 },
-	{ CCI_REG16(0x33ae), 0x00c7 },
-	{ CCI_REG16(0x33b4), 0x00df },
-	{ CCI_REG16(0x33ba), 0x00cf },
-	{ CCI_REG16(0x33c0), 0x00df },
-	{ CCI_REG16(0x33c6), 0x00c0 },
-	{ CCI_REG16(0x33cc), 0x00c2 },
-	{ CCI_REG16(0x33de), 0x00c7 },
-	{ CCI_REG16(0x33e4), 0x00df },
-	{ CCI_REG16(0x33f6), 0x00c0 },
-	{ CCI_REG16(0x33fc), 0x00c2 },
-	{ CCI_REG16(0x3408), 0x00ba },
-	{ CCI_REG16(0x340e), 0x014a },
-	{ CCI_REG16(0x3414), 0x01e6 },
-	{ CCI_REG16(0x3432), 0x00c0 },
-	{ CCI_REG16(0x3438), 0x00da },
-	{ CCI_REG16(0x344a), 0x00c0 },
-	{ CCI_REG16(0x3450), 0x00c2 },
-	{ CCI_REG16(0x345c), 0x01ea },
-	{ CCI_REG16(0x346e), 0x00ba },
-	{ CCI_REG16(0x3474), 0x00bd },
-	{ CCI_REG16(0x347a), 0x01e6 },
-	{ CCI_REG16(0x3480), 0x01e9 },
-	{ CCI_REG16(0x3486), 0x00ba },
-	{ CCI_REG16(0x361e), 0x00ed },
-	{ CCI_REG16(0x3636), 0x01fe },
-	{ CCI_REG16(0x3642), 0x0109 },
-	{ CCI_REG16(0x3648), 0x00bb },
-	{ CCI_REG16(0x3654), 0x01e7 },
-	{ CCI_REG16(0x365a), 0x01fe },
-	{ CCI_REG16(0x3666), 0x00ed },
-	{ CCI_REG16(0x366c), 0x000b },
-	{ CCI_REG16(0x3678), 0x00bb },
-	{ CCI_REG16(0x367e), 0x01fe },
-	{ CCI_REG16(0x368a), 0x00f1 },
-	{ CCI_REG16(0x36a2), 0x01fe },
-	{ CCI_REG16(0x36ae), 0x010d },
-	{ CCI_REG16(0x36b4), 0x00bb },
-	{ CCI_REG16(0x36c0), 0x01e7 },
-	{ CCI_REG16(0x36c6), 0x01fe },
-	{ CCI_REG16(0x36d2), 0x00f1 },
-	{ CCI_REG16(0x36d8), 0x000b },
-	{ CCI_REG16(0x36e4), 0x00bb },
-	{ CCI_REG16(0x36ea), 0x01fe },
-	{ CCI_REG16(0x6028), 0x2000 },
-	{ CCI_REG16(0x602a), 0x2230 },
-	{ CCI_REG16(0x6f12), 0x0100 },
-	{ CCI_REG16(0x6028), 0x4000 },
-	{ CCI_REG16(0x3056), 0x0100 },
-	{ CCI_REG16(0x0b0e), 0x0000 },
-	{ CCI_REG16(0x30d4), 0x0001 },
-	{ CCI_REG16(0x0b04), 0x0101 },
-	{ CCI_REG16(0x0b08), 0x0000 },
-	{ CCI_REG16(0x307c), 0x0340 },
-	{ CCI_REG16(0x6028), 0x2000 },
-	{ CCI_REG16(0x602a), 0x1e10 },
-	{ CCI_REG16(0x6f12), 0x0100 },
-	{ CCI_REG16(0x602a), 0x1e84 },
-	{ CCI_REG16(0x6f12), 0x0101 },
-	{ CCI_REG16(0x0b00), 0x0080 },
-	{ CCI_REG16(0x3060), 0x0742 },
-	{ CCI_REG16(0x6028), 0x2000 },
-	{ CCI_REG16(0x602a), 0x1c7a },
-	{ CCI_REG16(0x6f12), 0x0100 },
-	{ CCI_REG16(0x602a), 0x1ca2 },
-	{ CCI_REG16(0x6f12), 0x0000 },
-};
-
-/* MTK reference preview setting (2320x1744, 30 fps) */
-static const struct cci_reg_sequence mode_mtk_2320x1744_regs[] = {
-	{ CCI_REG16(0x317a), 0x0000 },
-	{ CCI_REG16(0x317c), 0x0130 },
-	{ CCI_REG16(0x0340), 0x0e1a },
-	{ CCI_REG16(0x0342), 0x1400 },
-	{ CCI_REG16(0x0344), 0x0008 },
-	{ CCI_REG16(0x0346), 0x0008 },
-	{ CCI_REG16(0x0348), 0x1227 },
-	{ CCI_REG16(0x034a), 0x0da7 },
-	{ CCI_REG16(0x034c), 0x0910 },
-	{ CCI_REG16(0x034e), 0x06d0 },
-	{ CCI_REG16(0x0900), 0x0122 },
-	{ CCI_REG16(0x0380), 0x0001 },
-	{ CCI_REG16(0x0382), 0x0003 },
-	{ CCI_REG16(0x0384), 0x0001 },
-	{ CCI_REG16(0x0386), 0x0003 },
-	{ CCI_REG16(0x0400), 0x0000 },
-	{ CCI_REG16(0x0404), 0x0010 },
-	{ CCI_REG16(0x0136), 0x1800 },
-	{ CCI_REG16(0x0300), 0x0003 },
-	{ CCI_REG16(0x0302), 0x0001 },
-	{ CCI_REG16(0x0304), 0x0006 },
-	{ CCI_REG16(0x0306), 0x0069 },
-	{ CCI_REG16(0x030c), 0x0004 },
-	{ CCI_REG16(0x030e), 0x007c },
-	{ CCI_REG16(0x030a), 0x0001 },
-	{ CCI_REG16(0x0308), 0x0008 },
-	{ CCI_REG16(0x300a), 0x0000 },
-	{ CCI_REG16(0x0216), 0x0000 },
-	{ CCI_REG16(0x021c), 0x0000 },
-	{ CCI_REG16(0x021e), 0x0000 },
-	{ CCI_REG16(0x0700), 0x0000 },
-	{ CCI_REG16(0x0702), 0x0000 },
-	{ CCI_REG16(0x37b0), 0x0002 },
-	{ CCI_REG16(0x37b2), 0x0103 },
-	{ CCI_REG16(0x3004), 0x0003 },
-	{ CCI_REG16(0x0114), 0x0300 },
-	{ CCI_REG16(0x6214), 0x7970 },
-};
-
-/* S5K2P7 2320x1744 (binned) mode table, from libmmcamera_s5k2p7sq.so
- * table @0xc4d80 (56 entries).  Values are 16-bit big-endian. */
-static const struct cci_reg_sequence mode_2320x1744_regs[] = {
+/* OPPO vendor 2320x1744 mode table: file 0xc4d88, 55 records */
+static const struct cci_reg_sequence s5k2p7_oppo_mode_regs[] = {
 	{ CCI_REG16(0x6028), 0x2000 },
 	{ CCI_REG16(0xf440), 0x402f },
 	{ CCI_REG16(0x37f6), 0x0011 },
@@ -411,11 +230,18 @@ static const struct cci_reg_sequence mode_2320x1744_regs[] = {
 	{ CCI_REG16(0x6214), 0x7970 },
 };
 
+/* OPPO MIPI/CSI small table A (file 0x5e20): 4-lane variant */
+static const struct cci_reg_sequence s5k2p7_oppo_mipi_a_regs[] = {
+	{ CCI_REG16(0x6028), 0x4000 },
+	{ CCI_REG16(0x3098), 0x0164 },
+	{ CCI_REG16(0x30c0), 0x0300 },
+};
+
 /* Link frequency in Hz (DDR).  Estimated from the mode timing:
  * HTS 5120 * VTS 3640 * 30 fps = 559 Mpix/s; at RAW10 over 4 lanes that is
  * 1398 Mbps/lane -> ~700 MHz DDR. */
 static const s64 link_freq_menu_items[] = {
-	738000000,
+	700000000,
 };
 
 static const struct s5k2p7_mode supported_modes[] = {
@@ -423,11 +249,11 @@ static const struct s5k2p7_mode supported_modes[] = {
 		.width = 2320,
 		.height = 1744,
 		.hts_def = 5120,
-		.vts_def = 3610,
+		.vts_def = 3640,
 		.link_freq_index = 0,
 		.reg_list = {
-			.num_of_regs = ARRAY_SIZE(mode_mtk_2320x1744_regs),
-			.regs = mode_mtk_2320x1744_regs,
+			.num_of_regs = ARRAY_SIZE(s5k2p7_oppo_mode_regs),
+			.regs = s5k2p7_oppo_mode_regs,
 		},
 		.crop = { .left = 0, .top = 0, .width = 2320, .height = 1744 },
 	},
@@ -561,20 +387,21 @@ static int s5k2p7_write(struct s5k2p7 *sensor, u32 reg, u64 val)
 	return ret;
 }
 
-/*
- * Grouped parameter hold (0x0104): while set, register writes are buffered
- * and not applied.  The vendor driver brackets every multi-register mode
- * update with 0x0104=1 / 0x0104=0; without clearing it the sensor never
- * leaves standby and emits no MIPI traffic at all.
- */
 static int s5k2p7_write_regs(struct s5k2p7 *sensor,
 			     const struct cci_reg_sequence *regs, u32 n);
 
 static int s5k2p7_apply_mode(struct s5k2p7 *sensor)
 {
-	usleep_range(2000, 3000);
-	return s5k2p7_write_regs(sensor, sensor->cur_mode->reg_list.regs,
-				 sensor->cur_mode->reg_list.num_of_regs);
+	int ret;
+
+	ret = s5k2p7_write_regs(sensor, sensor->cur_mode->reg_list.regs,
+				sensor->cur_mode->reg_list.num_of_regs);
+	if (ret)
+		return ret;
+
+	/* OPPO: mode table is followed by the 4-lane MIPI/CSI small table. */
+	return s5k2p7_write_regs(sensor, s5k2p7_oppo_mipi_a_regs,
+				 ARRAY_SIZE(s5k2p7_oppo_mipi_a_regs));
 }
 
 static int s5k2p7_write_regs(struct s5k2p7 *sensor,
@@ -600,22 +427,18 @@ static int s5k2p7_write_init(struct s5k2p7 *sensor)
 {
 	int ret;
 
-	/* Bank select + software standby, as in the reference init. */
-	ret = s5k2p7_write(sensor, CCI_REG16(0x6028), 0x4000);
+	/* Vendor pre-init: bank 0x2000, standby, 16 ms, then the OPPO init
+	 * table (libmmcamera_s5k2p7sq.so file 0x15014, 38 records). */
+	ret = s5k2p7_write(sensor, CCI_REG16(0x6028), 0x2000);
 	if (ret)
 		return ret;
-	ret = s5k2p7_write(sensor, S5K2P7_REG_MODE_SELECT,
-			   S5K2P7_MODE_STANDBY);
+	ret = s5k2p7_write(sensor, CCI_REG16(0x0100), 0x0000);
 	if (ret)
 		return ret;
-	usleep_range(3000, 4000);
+	usleep_range(16000, 17000);
 
-	ret = s5k2p7_write_regs(sensor, s5k2p7_init1_regs,
-				ARRAY_SIZE(s5k2p7_init1_regs));
-	if (ret)
-		return ret;
-	return s5k2p7_write_regs(sensor, s5k2p7_init2_regs,
-				 ARRAY_SIZE(s5k2p7_init2_regs));
+	return s5k2p7_write_regs(sensor, s5k2p7_oppo_init_regs,
+				 ARRAY_SIZE(s5k2p7_oppo_init_regs));
 }
 
 static int s5k2p7_configure(struct s5k2p7 *sensor)
@@ -637,24 +460,7 @@ static int s5k2p7_start_streaming(struct s5k2p7 *sensor)
 {
 	int ret;
 
-	/* OPPO lib small table variant A */
-	ret = s5k2p7_write(sensor, CCI_REG16(0x6028), 0x4000);
-	if (ret)
-		return ret;
-	ret = s5k2p7_write(sensor, CCI_REG16(0x3098), 0x0164);
-	if (ret)
-		return ret;
-	ret = s5k2p7_write(sensor, CCI_REG16(0x30c0), 0x0300);
-	if (ret)
-		return ret;
-
 	ret = s5k2p7_apply_mode(sensor);
-	if (ret)
-		return ret;
-
-	/* MTK's preview_setting() ends with this one-byte write; without it
-	 * the sensor stays silent on MIPI. */
-	ret = s5k2p7_write(sensor, CCI_REG8(0x0b0e), 0x01);
 	if (ret)
 		return ret;
 
@@ -662,16 +468,9 @@ static int s5k2p7_start_streaming(struct s5k2p7 *sensor)
 	if (ret)
 		return ret;
 
-	usleep_range(5000, 6000);
-	/* select the PLL/global page, then start streaming */
-	ret = s5k2p7_write(sensor, CCI_REG16(0x6028), 0x4000);
-	if (ret)
-		return ret;
-	ret = s5k2p7_write(sensor, CCI_REG16(0x6214), 0x7970);
-	if (ret)
-		return ret;
-	ret = s5k2p7_write(sensor, S5K2P7_REG_MODE_SELECT,
-			   S5K2P7_MODE_STREAMING);
+	/* Vendor stream-on record: 1 ms delay, then 0x0100 <- 0x0100. */
+	usleep_range(1000, 2000);
+	ret = s5k2p7_write(sensor, CCI_REG16(0x0100), 0x0100);
 	if (ret)
 		dev_err(sensor->sd.dev, "stream on failed: %d\n", ret);
 	usleep_range(5000, 6000);
@@ -682,12 +481,11 @@ static int s5k2p7_stop_streaming(struct s5k2p7 *sensor)
 {
 	int ret;
 
-	ret = s5k2p7_write(sensor, CCI_REG16(0x6028), 0x4000);
+	ret = s5k2p7_write(sensor, CCI_REG16(0x6028), 0x2000);
 	if (ret)
 		return ret;
-	ret = s5k2p7_write(sensor, S5K2P7_REG_MODE_SELECT,
-			   S5K2P7_MODE_STANDBY);
-	usleep_range(3000, 4000);
+	ret = s5k2p7_write(sensor, CCI_REG16(0x0100), 0x0000);
+	usleep_range(16000, 17000);
 	return ret;
 }
 
@@ -724,10 +522,9 @@ static int s5k2p7_set_ctrl(struct v4l2_ctrl *ctrl)
 		ret = s5k2p7_write(sensor, S5K2P7_REG_EXPOSURE, ctrl->val);
 		break;
 	case V4L2_CID_ANALOGUE_GAIN:
-		ret = s5k2p7_write(sensor, S5K2P7_REG_ANALOG_GAIN, ctrl->val);
-		break;
-	case V4L2_CID_DIGITAL_GAIN:
-		ret = s5k2p7_write(sensor, S5K2P7_REG_DIGITAL_GAIN, ctrl->val);
+		/* 1000 = 1x -> 0x20; 32000 = 32x -> 0x400 */
+		ret = s5k2p7_write(sensor, S5K2P7_REG_ANALOG_GAIN,
+				   (ctrl->val * 32) / 1000);
 		break;
 	default:
 		break;
@@ -736,13 +533,18 @@ static int s5k2p7_set_ctrl(struct v4l2_ctrl *ctrl)
 	if (ret)
 		dev_err(dev, "ctrl 0x%x failed: %d\n", ctrl->id, ret);
 
-	/* Keep exposure inside the current frame length. */
+	/* Keep exposure inside the current frame length.  When VBLANK is
+	 * being changed the frame length is height + new vblank, not the
+	 * mode's default vts. */
 	exposure_max = sensor->cur_mode->vts_def - 4;
-	if (ctrl->id == V4L2_CID_VBLANK)
+	if (ctrl->id == V4L2_CID_VBLANK) {
+		exposure_max = sensor->cur_mode->height + ctrl->val - 4;
 		__v4l2_ctrl_modify_range(sensor->exposure,
 					 S5K2P7_EXPOSURE_MIN,
 					 exposure_max, S5K2P7_EXPOSURE_STEP,
-					 exposure_max);
+					 min_t(s64, sensor->exposure->cur.val,
+					       exposure_max));
+	}
 
 	return ret;
 }
@@ -799,9 +601,6 @@ static int s5k2p7_init_controls(struct s5k2p7 *sensor)
 					     mode->vts_def - 20);
 
 	v4l2_ctrl_new_std(hdl, &s5k2p7_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
-			  S5K2P7_GAIN_MIN, S5K2P7_GAIN_MAX, S5K2P7_GAIN_STEP,
-			  S5K2P7_GAIN_DEFAULT);
-	v4l2_ctrl_new_std(hdl, &s5k2p7_ctrl_ops, V4L2_CID_DIGITAL_GAIN,
 			  S5K2P7_GAIN_MIN, S5K2P7_GAIN_MAX, S5K2P7_GAIN_STEP,
 			  S5K2P7_GAIN_DEFAULT);
 

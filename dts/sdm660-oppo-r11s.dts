@@ -197,6 +197,13 @@
 &camss {
 	status = "okay";
 
+	/* MIPI CSI analog supplies (csid_res_660 requests "vdda" and "vdd_sec").
+	 * Without these the regulator core hands the CSID dummy regulators and
+	 * the D-PHY analog front-end stays unpowered: CSID test-pattern still
+	 * works (it bypasses analog) but real sensor data never arrives. */
+	vdda-supply = <&vreg_l1a_1p225>;
+	vdd_sec-supply = <&vreg_l1b_0p925>;
+
 	/* camss_top_ahb_clk 由 CAMSS_TOP_GDSC 门控，缺了它 clk enable 会
 	 * 报 "status stuck at 'off'" (EBUSY)，整条管线起不来。 */
 	power-domains = <&mmcc CAMSS_VFE0_GDSC>,

@@ -407,3 +407,40 @@ S5K2P7 已能 probe / 配置 / 进入 streaming（0x0100=0x01），但 CSIPHY �
 结论：**sensor 侧没有把 MIPI 打出来**（或 CSIPHY 对这颗粒子配置不对），还需继续找。
 下一步候选：OPPO 小表 variant B（0x3098=0x0064,0x30c0=0x0000）；检查 0x300A/0x30D4 等
 MIPI 相关寄存器语义；换 4608x3456 模式试；或用 vendor 的 ColorOS 相机 HAL 抓一次实际 I2C 序列。
+
+## 13. 2026-12-15 00:00 —— 相机出图了 🎉
+
+**S5K2P7 在 OPPO R11s 上跑通了**：`v4l2-ctl --stream-mmap` 能拿到 2320x1744 RAW10 帧
+（5,064,576 字节 = 2904×1744，MIPI RAW10 packed），KDE 的 plasma-camera 拍出了照片
+（8 张，已上传 OpenList `/本地文件/camera/`）。
+
+### 关键改动（让 MIPI 出来的那几项）
+
+1. **OPPO vendor 的初始化序列**（之前用的是 MTK 参考驱动的 init1/init2，不对）：
+   - `0x6028=0x2000`、`0x0100=0x0000`（standby）、delay **16 ms**；
+   - 38 条 OPPO init（file 0x15014）：`0x6214=0x7971, 0x6218=0x7150, 0xf51a, 0x3256, 0x3274,
+     0x35aa, 0x35ce, 0x3276, 0x35ac, 0x35d0, 0x3092, 0x3088, 0x3816/0x3818, 0x37de, 0x31fa`
+     以及 `0x602a/0x6f12` 间接块。
+2. **OPPO 的 2320x1744 模式表**（file 0xc4d88，55 条）：`0x0340=0x0e38`（VTS 3640）、
+   `0x0342=0x1400`（HTS 5120）、`0x034c/0x034e=0x0910/0x06d0`、`0x030e=0x71`、
+   `0x300a=0x0001`、`0x0b0e=0x0000` 等。
+3. **MIPI/CSI 小表 A**：`0x6028=0x4000, 0x3098=0x0164, 0x30c0=0x0300`（4-lane 变体）。
+4. **stream on**：delay 1 ms 后写 `0x0100=0x0100`（16-bit 记录，等价于 0x0100=0x01）。
+5. **link_freq = 700 MHz**（vendor `vt_pixel_clk=560MHz` → 4-lane RAW10 → 1.4Gbps/lane）。
+6. `&camss` 补上 `vdda-supply = <&vreg_l1a_1p225>` / `vdd_sec-supply = <&vreg_l1b_0p925>`
+   （MIPI 模拟供电；之前是 dummy regulator）。
+7. CSIPHY clock lane 的 `MISC1` 置 `IS_CLKLANE`(0x4)（vendor D-PHY 值；之前被写成 0）。
+
+### 后续修复
+
+- **`analogue_gain` 单位**：KDE plasma-camera 用 1/1000 单位（1000=1×），之前驱动按原始
+  寄存器值 0..65535 暴露，app 设 33532 → 0x0204 写非法值 → 画面暗、水平条纹。
+  现已改为 1000..32000（1×..32×），写寄存器 `val*32/1000`（0x20=1×, 0x400=32×）；
+  去掉 digital_gain 控件；VBLANK 改变时 exposure 上限跟随帧长更新。
+- 已确认 32× gain 能把平均亮度从 65 提到 78、max 从 72 提到 171（暗环境下）。
+
+### 文件
+
+- `drivers/s5k2p7.c`（OPPO init/mode/MIPI 表 + 正确的 stream 流程）
+- `dts/sdm660-oppo-r11s.dts`（cci_i2c0 0x2d + camss supplies）
+- boot 镜像：`/tmp/boot-s5k2p7-v2.img`（内核 + 新 DTB + 图形菜单 initrd）
