@@ -641,6 +641,12 @@ static int s5k2p7_start_streaming(struct s5k2p7 *sensor)
 	if (ret)
 		return ret;
 
+	/* MTK's preview_setting() ends with this one-byte write; without it
+	 * the sensor stays silent on MIPI. */
+	ret = s5k2p7_write(sensor, CCI_REG8(0x0b0e), 0x01);
+	if (ret)
+		return ret;
+
 	ret = __v4l2_ctrl_handler_setup(&sensor->ctrl_handler);
 	if (ret)
 		return ret;
