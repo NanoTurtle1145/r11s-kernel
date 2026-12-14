@@ -444,3 +444,13 @@ MIPI 相关寄存器语义；换 4608x3456 模式试；或用 vendor 的 ColorOS
 - `drivers/s5k2p7.c`（OPPO init/mode/MIPI 表 + 正确的 stream 流程）
 - `dts/sdm660-oppo-r11s.dts`（cci_i2c0 0x2d + camss supplies）
 - boot 镜像：`/tmp/boot-s5k2p7-v2.img`（内核 + 新 DTB + 图形菜单 initrd）
+
+## 14. 已知待办（以后处理）
+
+- **颜色**：目前出图偏灰绿/色彩不对（sensor 的 Bayer 顺序或 AWB 未对上；KDE 相机
+  plasma-camera 的 debayer/WB 只是按 V4L2 的 SRGGB10 猜测）。待办：确认 S5K2P7 的
+  Bayer 顺序（0x0101 mirror/flip、0x0344/0x0346 偏移等），必要时在 DTS/驱动里把
+  media bus code 改成正确的 `SRGGB10`/`SGRBG10`/`SGBRG10`/`SBGGR10`，或由上层做 AWB。
+- **方向**：当前输出为 2312x1744 横向；用户把照片顺时针转了 90° 后使用
+  （如果要让驱动/相机直接出竖图，可加 mirror/flip 或让 app 设置 V4L2_CID_ROTATE）。
+- 每帧 5,064,576 字节（2904x1744，MIPI RAW10 packed，stride 2904 = 2320*10/8 + 4 对齐）。
