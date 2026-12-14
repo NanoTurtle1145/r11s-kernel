@@ -1,1 +1,4 @@
 vendor-camera/oppo-17011/lib/libmmcamera_imx398.so
+src/
+*.tar.zst
+vendor-camera/s5k2p7/*.so
