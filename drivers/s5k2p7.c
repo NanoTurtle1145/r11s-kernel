@@ -637,6 +637,17 @@ static int s5k2p7_start_streaming(struct s5k2p7 *sensor)
 {
 	int ret;
 
+	/* OPPO lib small table variant A */
+	ret = s5k2p7_write(sensor, CCI_REG16(0x6028), 0x4000);
+	if (ret)
+		return ret;
+	ret = s5k2p7_write(sensor, CCI_REG16(0x3098), 0x0164);
+	if (ret)
+		return ret;
+	ret = s5k2p7_write(sensor, CCI_REG16(0x30c0), 0x0300);
+	if (ret)
+		return ret;
+
 	ret = s5k2p7_apply_mode(sensor);
 	if (ret)
 		return ret;

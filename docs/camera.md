@@ -387,3 +387,23 @@ msm_eeprom_read_sensor:1922: position 2, sensorID = 0x3f  sensor_name:s5k2t7sm
 2. 可用 MTK 开源驱动（`s5k2p7mipiraw_Sensor.c`）做对照：它的 `streaming_control` 是
    `write 0x6214=0x7970; write 0x0100=1`，init 是 `0x6028=0x4000; 0x0100=0; delay 3ms` +
    init1 + init2，模式表是 preview/capture 那几张 37 项表。
+
+## 12. MIPI 无输出排查记录（2026-12-14 深夜）
+
+S5K2P7 已能 probe / 配置 / 进入 streaming（0x0100=0x01），但 CSIPHY 收不到任何信号
+（CSID ISR 只有 reset bit、CSIPHY 无中断、VFE SOF timeout）。已排除 / 已试：
+
+- 寄存器配置读回全部正确：0x0340=0x0e38、0x0342=0x1400、0x034c=0x0910、0x034e=0x06d0、
+  0x0114=0x0300、0x030e=0x007c、0x0b0e=0x01、0x6214=0x7970、0x6028=0x4000
+- mode 表：OPPO vendor 的 2320x1744 表 / MTK 开源驱动的 preview 表
+- 初始化：MTK 开源驱动的 init1(51)+init2(122) 表；OPPO 小表 0x6028=0x4000,0x3098=0x0164,0x30c0=0x0300
+- 流控：0x6028 bank 切换（0x2000/0x4000）、0x6214=0x7970、0x0b0e=0x01、延时
+- CSIPHY：ctrl7=0x6（vendor 表值，mainline 原为 0x2）、timer 269.333MHz（settle=17）、
+  lane 配置逐项核对（CFG1=0xd7、CFG3=settle、CFG4=0xa5、CFG5=0x52、CTRL15=0xb8 等）
+- CSID：CORE_CTRL_1 = 0xf（vendor 值，mainline 0x9）
+- 时钟：csiphy0 269.333MHz、csi0 200MHz、vfe0 120MHz、phytimer 269.333/200MHz 均开
+- CSID 内置 testgen 经 ISPIF→VFE 出帧正常（链路本身 OK）
+
+结论：**sensor 侧没有把 MIPI 打出来**（或 CSIPHY 对这颗粒子配置不对），还需继续找。
+下一步候选：OPPO 小表 variant B（0x3098=0x0064,0x30c0=0x0000）；检查 0x300A/0x30D4 等
+MIPI 相关寄存器语义；换 4608x3456 模式试；或用 vendor 的 ColorOS 相机 HAL 抓一次实际 I2C 序列。
