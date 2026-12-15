@@ -58,7 +58,7 @@
      QVideoSink *m_videoSink = nullptr;
      int m_frameRecordingCount = 0;
 --- pc-orig/src/plasmacameramanager.cpp	2026-12-14 10:22:49.000000000 +0800
-+++ plasma-camera-src/src/plasmacameramanager.cpp	2026-12-15 21:59:04.274629685 +0800
++++ plasma-camera-src/src/plasmacameramanager.cpp	2026-12-15 22:31:13.976684506 +0800
 @@ -3,6 +3,14 @@
  // SPDX-License-Identifier: GPL-2.0-or-later
  
@@ -218,6 +218,36 @@
  }
  
  void PlasmaCameraManager::processCaptureImage(const QQueue<QImage> &frames)
+@@ -622,6 +751,29 @@
+         exifData["Exif.Photo.OffsetTimeOriginal"] = exifOffset;
+         exifData["Exif.Photo.OffsetTimeDigitized"] = exifOffset;
+ 
++        // Camera / device identity (R11s port: main camera is Samsung S5K2P7)
++        exifData["Exif.Image.Make"] = "OPPO";
++        exifData["Exif.Image.Model"] = "OPPO R11st";
++        exifData["Exif.Image.Software"] = "plasma-camera (mainline Linux 7.2.3-sdm660-NanoTurtle)";
++        exifData["Exif.Image.ImageDescription"] = "OPPO R11st main camera (Samsung S5K2P7) on mainline Linux";
++        exifData["Exif.Image.Orientation"] = static_cast<uint16_t>(1);
++        exifData["Exif.Photo.ExifVersion"] = "0232";
++        exifData["Exif.Photo.ExposureProgram"] = static_cast<uint16_t>(2);
++        exifData["Exif.Photo.FNumber"] = "17/10";
++        exifData["Exif.Photo.FocalLength"] = "40/10";
++        exifData["Exif.Photo.FocalLengthIn35mmFilm"] = static_cast<uint16_t>(26);
++        exifData["Exif.Photo.ColorSpace"] = static_cast<uint16_t>(1);
++        exifData["Exif.Photo.WhiteBalance"] = static_cast<uint16_t>(0);
++        exifData["Exif.Photo.LensModel"] = "Samsung S5K2P7";
++        // Exposure time / ISO from the manual settings when present
++        if (m_settings.isSetExposureTime() && m_settings.getExposureTime() > 0) {
++            int us = m_settings.getExposureTime();
++            exifData["Exif.Photo.ExposureTime"] = std::to_string(1) + "/" + std::to_string(std::max(1, (int)std::lround(1000000.0 / us)));
++        }
++        if (m_settings.isSetGain() && m_settings.getGain() > 0) {
++            exifData["Exif.Photo.ISOSpeedRatings"] = static_cast<uint16_t>(std::lround(m_settings.getGain() * 100.0));
++        }
++
+         image->setExifData(exifData);
+         image->writeMetadata();
+     } catch (const Exiv2::Error &e) {
 --- pc-orig/src/contents/ui/camera/CameraControls.qml	2026-12-14 10:22:49.000000000 +0800
 +++ plasma-camera-src/src/contents/ui/camera/CameraControls.qml	2026-12-15 22:01:41.907193529 +0800
 @@ -112,6 +112,24 @@

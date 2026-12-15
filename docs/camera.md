@@ -495,3 +495,11 @@ MIPI 相关寄存器语义；换 4608x3456 模式试；或用 vendor 的 ColorOS
 - 安装：`/usr/local/bin/plasma-camera`（PATH 优先于 `/usr/bin/plasma-camera`，
   桌面菜单里的 Camera 直接启动改版）。原版保留在 `/usr/bin/plasma-camera`。
 - 预览走 libcamera software ISP（swisp debayer+AWB+AGC），比自写 Qt app 流畅。
+
+## 18. plasma-camera EXIF
+
+- `writeExifData()` 扩展：Make=OPPO、**Model=OPPO R11st**、Software、ImageDescription、
+  Orientation=1、ExifVersion=0232、ExposureProgram=2、FNumber=17/10、FocalLength=40/10、
+  FocalLengthIn35mmFilm=26、ColorSpace=1、WhiteBalance=0、LensModel="Samsung S5K2P7"，
+  手动曝光/增益时补 ExposureTime / ISO；原有 DateTime/OffsetTime 保留。
+  每次拍照后由 `processCaptureImage()` 自动调用。
