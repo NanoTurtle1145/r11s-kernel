@@ -480,3 +480,18 @@ MIPI 相关寄存器语义；换 4608x3456 模式试；或用 vendor 的 ColorOS
   （simple.cpp 不处理 lens，ipa_soft_simple 无 AF 符号），plasma-camera 的 AF 控件不可用。
   只能手动 `v4l2-ctl -d /dev/v4l-subdevN --set-ctrl=focus_absolute=...` 或自己写对比度 AF。
 - 曾用 13 个位置做对比度扫描，但当时画面全黑无纹理（帧 min61/max73），锐度无变化，未验证成功。
+
+## 17. plasma-camera fork with contrast AF
+
+- 源码：KDE plasma-camera master（`/root/plasma-camera-src` on phone），在手机上用
+  KF6 6.32 / Qt 6.12 / libcamera 0.7.2 构建（cmake + ninja）。
+- 改动（`patches/plasma-camera-r11s-af.patch`）：
+  - `PlasmaCameraManager` 新增 `Q_INVOKABLE startAutofocus()`、`afRunning` 属性、
+    `afFinished(focus, sharpness)` 信号；在 `processViewfinderFrame()` 里驱动扫描：
+    粗扫 0..4095 步长 256，再在最佳点 ±256 内步长 64 细扫；锐度 = 400px 灰度图的平均梯度；
+    VCM 通过 sysfs 找 `ak7375` subdev，直接 `VIDIOC_S_CTRL(V4L2_CID_FOCUS_ABSOLUTE)`，
+    fd 保持打开（避免 ak7375 suspend 把镜头归零）。
+  - `CameraControls.qml`：在快门左侧加 "AF" 按钮（运行中变蓝、禁用）。
+- 安装：`/usr/local/bin/plasma-camera`（PATH 优先于 `/usr/bin/plasma-camera`，
+  桌面菜单里的 Camera 直接启动改版）。原版保留在 `/usr/bin/plasma-camera`。
+- 预览走 libcamera software ISP（swisp debayer+AWB+AGC），比自写 Qt app 流畅。

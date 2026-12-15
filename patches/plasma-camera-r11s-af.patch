@@ -1,0 +1,247 @@
+--- pc-orig/src/plasmacameramanager.h	2026-12-14 10:22:49.000000000 +0800
++++ plasma-camera-src/src/plasmacameramanager.h	2026-12-15 21:58:46.546035662 +0800
+@@ -51,6 +51,7 @@
+ 
+     Q_PROPERTY(bool isRecordingVideo READ isRecordingVideo NOTIFY isRecordingVideoChanged)
+     Q_PROPERTY(bool isSavingVideo READ isSavingVideo NOTIFY isSavingVideoChanged)
++    Q_PROPERTY(bool afRunning READ afRunning NOTIFY afRunningChanged)
+ 
+ public:
+     explicit PlasmaCameraManager(QObject *parent = nullptr);
+@@ -146,6 +147,12 @@
+ 
+     bool isRecordingVideo() const;
+     bool isSavingVideo() const;
++    bool afRunning() const;
++
++    /*!
++     * Run a contrast-detection autofocus sweep over the AK7374 VCM.
++     */
++    Q_INVOKABLE void startAutofocus();
+ 
+     /*!
+      * Start a new video recording.
+@@ -184,6 +191,8 @@
+     void isSavingVideoChanged();
+ 
+     void framesDropped();
++    void afRunningChanged();
++    void afFinished(int focus, float sharpness);
+ 
+ public Q_SLOTS:
+     /*!
+@@ -221,6 +230,7 @@
+ 
+     // image processing
+     void processViewfinderFrame(const QImage &image);
++    void afOnFrame();
+     void processCaptureImage(const QQueue<QImage> &frames);
+     void processVideoFrame();
+     void updateFromOrientationSensor();
+@@ -269,6 +279,18 @@
+     PlasmaCamera *m_plasmaCamera = nullptr;
+ 
+     QImage m_currentFrame;
++
++    // contrast AF via the AK7374 VCM subdev (ak7375 driver)
++    int m_vcmFd = -1;
++    bool m_afRunning = false;
++    int m_afPhase = 0;          // 0 = coarse sweep, 1 = fine sweep
++    int m_afStep = 0;
++    int m_afWait = 0;
++    int m_afBest = 0;
++    int m_afCoarseBest = 0;
++    float m_afBestSharp = 0;
++    QList<int> m_afPositions;
++
+     QVideoFrame m_videoFrame;
+     QVideoSink *m_videoSink = nullptr;
+     int m_frameRecordingCount = 0;
+--- pc-orig/src/plasmacameramanager.cpp	2026-12-14 10:22:49.000000000 +0800
++++ plasma-camera-src/src/plasmacameramanager.cpp	2026-12-15 21:59:04.274629685 +0800
+@@ -3,6 +3,14 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <QSize>
++#include <QDir>
++#include <QFile>
++#include <cmath>
++#include <cstdlib>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/videodev2.h>
+ 
+ #include "camerasettings.h"
+ #include "plasmacamera/path.h"
+@@ -44,7 +52,11 @@
+     });
+ }
+ 
+-PlasmaCameraManager::~PlasmaCameraManager() = default;
++PlasmaCameraManager::~PlasmaCameraManager()
++{
++    if (m_vcmFd >= 0)
++        ::close(m_vcmFd);
++}
+ 
+ PlasmaCameraManager::Error PlasmaCameraManager::error() const
+ {
+@@ -511,6 +523,121 @@
+     Q_EMIT isRecordingVideoChanged();
+ }
+ 
++
++// ---------------------------------------------------------------------------
++// Contrast-detection autofocus via the AK7374 VCM (ak7375 subdev).
++// libcamera's simple pipeline / soft IPA has no AF and no lens controls, so
++// we drive V4L2_CID_FOCUS_ABSOLUTE directly and measure sharpness on the
++// already-processed viewfinder frames.
++// ---------------------------------------------------------------------------
++static int afVcmFdOpen()
++{
++    QDir d(QStringLiteral("/sys/class/video4linux"));
++    for (const QString &e : d.entryList(QStringList() << QStringLiteral("v4l-subdev*"), QDir::Dirs)) {
++        QFile f(QStringLiteral("/sys/class/video4linux/") + e + QStringLiteral("/name"));
++        if (f.open(QIODevice::ReadOnly) && QString::fromUtf8(f.readAll()).contains(QStringLiteral("ak7375"))) {
++            return ::open((QStringLiteral("/dev/") + e).toLocal8Bit().constData(), O_RDWR);
++        }
++    }
++    return -1;
++}
++
++static void afSetFocus(int fd, int pos)
++{
++    if (fd < 0)
++        return;
++    v4l2_control c{};
++    c.id = V4L2_CID_FOCUS_ABSOLUTE;
++    c.value = pos;
++    ::ioctl(fd, VIDIOC_S_CTRL, &c);
++}
++
++static float afSharpness(const QImage &img)
++{
++    if (img.isNull())
++        return 0.0f;
++    QImage g = img.scaledToWidth(400, Qt::FastTransformation).convertToFormat(QImage::Format_Grayscale8);
++    if (g.width() < 3 || g.height() < 3)
++        return 0.0f;
++    double t = 0.0;
++    long n = 0;
++    for (int y = 1; y < g.height() - 1; y++) {
++        const uchar *r = g.constScanLine(y);
++        const uchar *u = g.constScanLine(y - 1);
++        for (int x = 1; x < g.width() - 1; x++) {
++            int c = r[x];
++            t += std::abs(c - r[x + 1]) + std::abs(c - u[x]);
++            n += 2;
++        }
++    }
++    return (float)(t / std::max<long>(n, 1));
++}
++
++bool PlasmaCameraManager::afRunning() const
++{
++    return m_afRunning;
++}
++
++void PlasmaCameraManager::startAutofocus()
++{
++    if (m_afRunning)
++        return;
++    if (m_vcmFd < 0)
++        m_vcmFd = afVcmFdOpen();
++    if (m_vcmFd < 0) {
++        qWarning() << "AF: no ak7375 VCM subdev";
++        return;
++    }
++    m_afPositions.clear();
++    for (int p = 0; p <= 4095; p += 256)
++        m_afPositions.append(p);
++    m_afPhase = 0;
++    m_afStep = 0;
++    m_afWait = 0;
++    m_afBest = 0;
++    m_afCoarseBest = 0;
++    m_afBestSharp = 0.0f;
++    m_afRunning = true;
++    Q_EMIT afRunningChanged();
++    afSetFocus(m_vcmFd, m_afPositions.at(0));
++}
++
++void PlasmaCameraManager::afOnFrame()
++{
++    if (!m_afRunning)
++        return;
++    if (++m_afWait < 3)
++        return;
++    m_afWait = 0;
++
++    const int pos = m_afPositions.at(m_afStep);
++    const float s = afSharpness(m_currentFrame);
++    if (s > m_afBestSharp) {
++        m_afBestSharp = s;
++        m_afBest = pos;
++    }
++    ++m_afStep;
++
++    if (m_afStep >= m_afPositions.size()) {
++        if (m_afPhase == 0) {
++            m_afPhase = 1;
++            m_afCoarseBest = m_afBest;
++            m_afPositions.clear();
++            for (int p = qMax(0, m_afCoarseBest - 256); p <= qMin(4095, m_afCoarseBest + 256); p += 64)
++                m_afPositions.append(p);
++            m_afStep = 0;
++        } else {
++            afSetFocus(m_vcmFd, m_afBest);
++            m_afRunning = false;
++            qInfo() << "AF done: focus" << m_afBest << "sharp" << m_afBestSharp << "coarse" << m_afCoarseBest;
++            Q_EMIT afRunningChanged();
++            Q_EMIT afFinished(m_afBest, m_afBestSharp);
++            return;
++        }
++    }
++    afSetFocus(m_vcmFd, m_afPositions.at(m_afStep));
++}
++
+ void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
+ {
+     if (image.isNull()) {
+@@ -548,6 +675,8 @@
+     // Set as video frame for video recording
+     m_videoFrame = std::move(frame);
+     m_frameRecorded = false;
++
++    afOnFrame();
+ }
+ 
+ void PlasmaCameraManager::processCaptureImage(const QQueue<QImage> &frames)
+--- pc-orig/src/contents/ui/camera/CameraControls.qml	2026-12-14 10:22:49.000000000 +0800
++++ plasma-camera-src/src/contents/ui/camera/CameraControls.qml	2026-12-15 22:01:41.907193529 +0800
+@@ -112,6 +112,24 @@
+                 }
+             }
+ 
++            // Contrast autofocus button (AK7374 VCM, added for the R11s port)
++            QQC2.ToolButton {
++                id: afButton
++                text: "AF"
++                display: QQC2.AbstractButton.TextOnly
++                Layout.fillWidth: true
++                Layout.maximumWidth: height
++                enabled: root.captureEnabled && !root.captureSession.afRunning
++                contentItem: QQC2.Label {
++                    text: "AF"
++                    color: root.captureSession.afRunning ? "#4da6ff" : "white"
++                    font.bold: true
++                    horizontalAlignment: Text.AlignHCenter
++                    verticalAlignment: Text.AlignVCenter
++                }
++                onClicked: root.captureSession.startAutofocus()
++            }
++
+             // Capture photo/video button
+             CaptureButton {
+                 id: captureButton
