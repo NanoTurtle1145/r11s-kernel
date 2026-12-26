@@ -2,6 +2,8 @@
 
 设备：OPPO R11s / R11st（OPPO_17011，SDM660 + PM660/PM660L），内核 7.2.3-sdm660-NanoTurtle。
 
+> **最终实测结论（已打通）**：早期第 1–12 节将 `CCI1 / 0x54` 上的 EEPROM 误判为 IMX398；实机后置主摄实际硬件为 **Samsung S5K2P7（`CCI0 / 0x2d`）+ AK7374 VCM 对焦马达（`CCI0 / 0x0c`，复用 `asahi-kasei,ak7375` 驱动）**，已通过 `s5k2p7.ko` + 128 MiB CMA + 对比度对焦与 EXIF（`Model=OPPO R11st`）端到端打通，直接看后文第 13–18 节即可；前文保留为完整排错历史记录。
+
 ## 1. 硬件事实（来自 vendor 设备树与 vendor 内核源码）
 
 vendor 设备树来源：recovery 分区里的 9 个 DTB（`dtc -I dtb` 反编译），
